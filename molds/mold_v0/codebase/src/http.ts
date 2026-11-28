@@ -548,9 +548,14 @@ export function createApp() {
         jsonrpc: "2.0", id: null, error: { code: -32001, message: `This sign-in does not allow ${PROFILE.name}'s tools: connect again and allow access` } });
       return t ? await mcp(req, res, t.org) : unauthorized(res, true);
     }
-    let refused: "member_keys_off" | undefined;
-    const org = token?.startsWith("oct_") ? await resolveKey(token, { onRefused: (why) => { refused = why; } }) : token && viaBearer ? await resolveUserToken(token) : null;
-    org ? await mcp(req, res, org) : refused ? keyRefused(res) : unauthorized(res, Boolean(token));
+    let refused: "member_keys_off" | "no_workspace" | undefined;
+    const org = token?.startsWith("oct_") ? await resolveKey(token, { onRefused: (why) => { refused = why; } })
+      : token && viaBearer ? await resolveUserToken(token, { onRefused: (why) => { refused = why; } }) : null;
+    // mold_v0-350: a good sign-in that belongs to no account gets a 403 that says so, not a 401 (which a client answers
+    // by signing in again, in a loop).
+    org ? await mcp(req, res, org) : refused === "no_workspace" ? void res.status(403).json({ jsonrpc: "2.0", id: null,
+      error: { code: -32001, message: `This sign-in is not a member of any ${PROFILE.name} account. Sign in with the email you use for ${PROFILE.name}, or ask an owner of your account to invite you.` } })
+      : refused ? keyRefused(res) : unauthorized(res, Boolean(token));
   });
   // Deprecated: a key in the connector URL (see urlKeysAllowed in src/auth.ts). Logged by account and key prefix,
   // never the key, so whoever still uses one can be moved to a header or to sign-in before APP_URL_KEYS=off.

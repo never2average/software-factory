@@ -175,18 +175,36 @@ onMembershipChange((userId) => tokenOrgs.delete(userId)); // a suspended person 
  * Resolve a Clerk OAuth access token issued for /mcp (its audience is checked, src/clerk.ts) to the organization the user acts for: their oldest Clerk membership that is not
  * suspended. A Clerk organization created in the Clerk dashboard gets its row here on first use.
  */
-export async function resolveUserToken(token: string): Promise<Org | null> {
+export async function resolveUserToken(token: string, opts: { onRefused?: (why: "no_workspace") => void } = {}): Promise<Org | null> {
   const claims = await verifyOAuthToken(token, mcpAudiences()); // issued for /mcp, not another resource
   if (!claims) return null;
   const hit = tokenOrgs.get(claims.userId);
   if (hit && Date.now() - hit.at < 60_000) return hit.org;
   const ms = (await memberships.forUser(claims.userId)).filter((m) => !isSuspended(m) && m.organization)
     .sort((a, b) => a.created_at - b.created_at);
-  if (!ms.length) return null;
-  const found = await orgForClerk(ms[0].organization!.id);
-  const org = found ? { ...found, userId: claims.userId, role: accountRoleOf(ms[0]) } : null;
-  if (org) tokenOrgs.set(claims.userId, { org, at: Date.now() });
-  return org;
+  // mold_v0-350: the oldest membership that is one of the app's accounts. Before, only the oldest membership was tried,
+  // so a person whose oldest Clerk organization is not an account (one Clerk made for them, or one they made themselves
+  // while accounts are invite-only) was refused on /mcp although they belong to an account.
+  const pick = await firstAccount(ms, (id) => orgForClerk(id));
+  if (pick) {
+    const org = { ...pick.org, userId: claims.userId, role: accountRoleOf(pick.membership) };
+    tokenOrgs.set(claims.userId, { org, at: Date.now() });
+    return org;
+  }
+  // A valid sign-in with no account: say so (a 403 with words), never a 401 a client answers by signing in again.
+  console.error(`mcp sign-in without an account: user ${claims.userId.slice(0, 12)}… has ${ms.length} active membership(s), none an account of the app`);
+  opts.onRefused?.("no_workspace");
+  return null;
+}
+
+/** mold_v0-350: the first of a person's memberships (oldest first) whose organization is one of the app's accounts. */
+export async function firstAccount<M extends { organization?: { id: string } | null }, O>(ms: readonly M[], orgFor: (clerkOrgId: string) => Promise<O | null>): Promise<{ membership: M; org: O } | null> {
+  for (const m of ms) {
+    if (!m.organization) continue;
+    const org = await orgFor(m.organization.id);
+    if (org) return { membership: m, org };
+  }
+  return null;
 }
 
 /** The app's organization joined to a Clerk organization, created (and linked by slug metadata) on first sight. */
