@@ -16,6 +16,8 @@ gates. An **application** is one stamped, deployable instance of a product. `sta
 | `deploy_targets` | `vercel`, `vm` (local verification only) and/or `vm_remote` (a server of the customer's own over SSH, `docs/RUNBOOK.md` §9; in production since 2026-10-04 as `example_vm` on a DigitalOcean `s-4vcpu-8gb`, mold_v1-150) |
 | `target_model` | the model the product's apps actually run, in words (each app's exact ids are in its `application.model`) |
 | `vercel_project` | project name for the product's first app; later apps get `<project>-<suffix>` |
+| `packs` | the packs every application of the product gets (`packs/<pack_id>/`, mold_v0 ids use letters, digits and underscores; mold_v1's lowercase letters, digits and hyphens). Products on one mold differ by pack and brand, never by a fork |
+| `gate_evidence` | optional: per stage, each gate with the evidence that exists today and what closes an open one (below) |
 | `brand` | the visual identity. Set it from three inputs and let the rest derive: `python3 .claude/scripts/branding.py --product <id> set --name "Acme Ops" --color #1F6F5C --logo brands/acme/logo.png` (optional `--tagline`). The stored block also carries the derived fields (`description`, `neutral_chroma`, `radius`, `icon_bg`/`icon_fg`, the inlined `icon_svg`, optional `tokens` pins) for a designer who wants an exact value |
 
 ## What an application carries
@@ -75,8 +77,13 @@ exactly what closes it. It is a record, not a switch: `stage` still moves only t
 | `example_research` | mold_v1 | released | example_app (Vercel), example_vm (own server) | vercel, vm_remote |
 | `example_compliance` | mold_v1 | deployed | example_compliance | vercel |
 | `mcp_product_shell` | mold_v0 | stamped (gates and their evidence: `gate_evidence` in `state/products.json`) | octillion, audit_app | vercel, compose_remote |
+| `example_platform` | mold_v0 | deployed (released needs mold_v0-308, -309, -310; below) | example_platform | vercel |
+| `example_consent` | mold_v0 | defined | example_consent (planned, not deployed) | vercel |
 | `governed_web` | mold_v2 | defined | none | vercel, vm |
 | `research_web` | mold_v3 | defined | none | vercel, vm |
+
+This repository is public, so products and applications whose real ids would identify the organisation running the
+factory appear here under neutral words (`example_*`); `factory.py status` on the factory machine shows the real ids.
 
 `example_research` runs on Cloudflare Workers AI with a model per role: GLM 5.3 for both roles on
 `example_app`; Kimi K2.6 orchestrating and GLM 5.3 as specialist on `example_vm`. Its pricing and
@@ -135,6 +142,46 @@ them where the table says.
 Packaging, decided by how the shell is built rather than by price: one company per workspace; hosted on Vercel or on
 a server of the customer's own (`compose_remote`); audits of systems inside a private network through the on-premises
 runner when such audits are offered (`molds/mold_v0/codebase/docs/on-premises-runner.md`).
+
+## The agent platform (`example_platform`, mold_v0)
+
+**What it is.** The same MCP product shell (above) with one pack and a brand: a workspace composes applications from
+building blocks (a mold, a system of record, compute, storage, network, a harness, workflow and rule engines, a design
+system), and its workspace agent builds and deploys them. Platform staff keep the shared catalog of building blocks in
+the staff console; each workspace connects its own accounts for them in place (`docs/RUNBOOK.md` §11.12). The model is
+whatever the inference gateway serves to sandboxed harness runs, metered per run (`target_model`). It ships as the
+two Vercel projects of any mold_v0 app with its own Neon Postgres; `deploy_targets` is `vercel` only.
+
+What the pack adds on top of the shell: twelve agent profiles (building an application, and the self-improvement chain:
+incident triage, problem discovery and formalization, research, analytics scan, A/B comparison, learning review,
+release check, benchmark builder, regression check, recipe author), one schedule (**Weekly analytics scan**, Mondays
+06:00 UTC, a 7-day window), and the record areas and tabs for applications, environments, tenants, builds,
+deployments, their traffic reports and A/B comparisons, problems and learnings, and the building blocks. Customer documentation is the shell's (`/install`, `/app/docs`, `/admin/docs`).
+
+**Where it stands (stage `deployed`).** Deployed on Vercel (last on 2026-11-28); the five lanes passed on 2026-11-28
+(functional 5/5, context 3/3, load 1/1, accessibility 1/1, responsiveness 2/2). Because that deploy came after the lane
+run, the *tests* station wants the lanes run again after the next deploy. `released` has three gates, each a ticket:
+
+| Gate (`state/products.json`) | Ticket | Open on 2026-11-30 because |
+|---|---|---|
+| "the second app (an audit-agent pack) minted from the same shell with no shell change: deployed, lanes passing, a first run end to end" | mold_v0-308 | the ticket is `todo`; it closes with that app deployed, its lanes passing and a first run end to end, recorded as the ticket's evidence |
+| "onboarding works end to end for a new workspace from pack-declared steps" | mold_v0-309 | the ticket is `todo`; it closes when a new workspace is taken through the pack's own onboarding steps end to end and that run is recorded as its evidence |
+| "docs, pricing/packaging and the operator runbook written" | mold_v0-310 | this file, `docs/RUNBOOK.md` §11 and `docs/COST_MODEL.md` §9; it closes when they are reviewed and merged. The price itself is still the operator's to set (below) |
+
+`stage` moves to `released` only when `factory.py close` closes the last of the three.
+
+**Packaging and pricing.** The shell's options A to D (previous section) all apply unchanged. What is set today, from
+the app's state and its own database (read-only, 2026-11-29):
+
+| Today | Value | Where it is set |
+|---|---|---|
+| ceiling on one run's model spend | US$20 | `application.json` `profile.limits.runs.budget_usd_max` |
+| ceiling per run kind, per workspace, per month | US$400 | `profile.limits.runs.kind_month_budget_usd` |
+| runs at once / live runs per workspace | 6 / 20 | `profile.limits.runs.concurrency_per_workspace`, `live_per_workspace` |
+| Upgrade plan (seats and this month's limit, set by the workspace) | on | `profile.features.plan_upgrade` (`docs/RUNBOOK.md` §11.11) |
+| how workspaces are limited now | allowance only: of three workspaces, one has a staff-set monthly allowance of US$200, two have none (US$0, no runs) | `app_usage.py <app_id> --json`, `spend.accounts` (`source: override` / `default`) |
+| the price a customer pays | PLACEHOLDER: not decided. Until it is, run as option A (allowance only) and invoice outside the app | the operator picks A, B, C or D and the numbers each needs |
+| what it costs to run | `docs/COST_MODEL.md` §9 (measured run costs, the database plan, hosting) | |
 
 ## What a product is not
 

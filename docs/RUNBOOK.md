@@ -626,10 +626,12 @@ and email. An application from it is the shell, **a pack** (`packs/<pack_id>/`: 
 product's records, runs, credentials, schedules, onboarding steps, words and guide pages) and **a brand**. Nothing in
 the shell is edited for an app. The shell's own reference is `molds/mold_v0/MOLD.md` ("How the factory runs it").
 
-Today it serves two apps on Vercel: the re-mint of the first product (live with users) and an audit product made only
-from a pack and a brand (deployed, five lanes passed on 2026-10-27, its first end-to-end audit still to run). The
-path is the same for both, and the same as above in outline: brief, state, pack, brand, keys, deploy, lanes, address,
-first user. What differs is below.
+Today it serves three apps on Vercel, each from the same shell with a pack and a brand of its own: the re-mint of the
+first product (live with users), an audit product, and an agent platform that composes applications from building
+blocks and has its workspace agent build and deploy them (`example_platform` in `docs/PRODUCTS.md`; deployed, five
+lanes passed on 2026-11-28). The path is the same for all of them, and the same as above in outline: brief, state,
+pack, brand, keys, deploy, lanes, address, first user. What differs is below; §11.9 to §11.13 are the day-to-day
+operating steps (deploy approvals, connecting an agent, billing, connecting services, troubleshooting).
 
 ### 11.1 The brief (you, about 15 minutes)
 
@@ -699,13 +701,42 @@ python3 .claude/scripts/provision.py <app_id> --set-secret STRIPE_SECRET_KEY
 ```
 
 It asks at a hidden prompt and writes the value only to the project that reads it; it applies at the next deploy.
+Run it in a terminal of your own on the factory machine (a second SSH session), never through the agent's chat shell
+(`!` in Claude Code and most other tools sends the output into the conversation). Give the agent no value: it prints
+the line with the real app id and name, you run it, and you tell it "done".
 
-The keys the product itself uses are **not** environment settings. The model provider's key (Anthropic, or a Google
-Cloud Vertex AI service account), the sandbox provider's key (runs wait, and say so, until one is there) and the
-email service's key (Resend: invitations and emailed sign-in codes) go in the app's **Key vault**: open
-`https://<address>/admin/keys` signed in as a platform admin, press **Add a key** on the provider's row, paste the key
-and press **Save key**. A key is shown
-only as a hint after that, is stored sealed, and never reaches a run: a run gets a short-lived gateway token instead.
+One key is never typed by anyone: `APP_LEDGER_SIGNING_KEY`, which an app needs while its profile has `audit.sign` on.
+`python3 .claude/scripts/provision.py <app_id> --generate-secret APP_LEDGER_SIGNING_KEY` makes it on the factory
+machine, writes it straight to the deploy target and prints only its public half. It writes a secret, so the agent asks
+you first; it never overwrites an existing key (`--rotate` replaces one and keeps the old public key published;
+`--dry-run` says what it would do).
+
+The keys the product itself uses are **not** environment settings. The model provider's key, the sandbox provider's
+key (runs wait, and say so, until one is there) and the email service's key (Resend: invitations and emailed sign-in
+codes) go in the app's **Key vault**: open `https://<address>/admin/keys` signed in as a platform admin, press
+**Add a key** on the provider's row, paste the key and press **Save key**. A key is shown only as a hint after that, is
+stored sealed, and never reaches a run: a run gets a short-lived gateway token instead.
+
+What the Key vault asks for, per inference provider (the providers the shell itself reads,
+`molds/mold_v0/codebase/src/vault-providers.ts`; add the one, or ones, your app's **Agent configuration** names):
+
+| Key vault row | What you paste | Where it comes from |
+|---|---|---|
+| **Anthropic** | an API key | https://console.anthropic.com, **API keys** |
+| **Vertex AI (Google Cloud)** | the whole service-account JSON key file (paste it or choose the file); the console checks it has `type: service_account`, `project_id`, `client_email` and `private_key` before saving | Google Cloud Console, **IAM & Admin › Service accounts**, the account, **Keys › Add key › JSON**. The project comes from the file, the region from **Agent configuration** |
+| **Cloudflare Workers AI** | a Workers AI API token | Cloudflare dashboard, **AI › Workers AI**, permission *read/run*. The account id is not a key: it is part of the provider's upstream address (`.../accounts/<account id>/ai`), set once by staff, or the API project's `CLOUDFLARE_ACCOUNT_ID` setting |
+| **OpenAI** | an API key | https://platform.openai.com, **API keys** |
+
+A build with the session engine (the agent platform is one) also lists the gateway providers its agents and harnesses
+use (Google Gemini, Alibaba DashScope, coding-agent harnesses, search, sandboxes); the Key vault page shows only the
+rows something in this build reads. To see which keys a deployed app holds without opening the console (names and
+hints only, never a value): `python3 .claude/scripts/provision.py <app_id> --operator vault-status --dry-run`, then,
+after your yes, the same with `--yes` (it only reads, but every `--operator` run asks).
+
+A mold_v0 app asks the factory for **no** inference credential at deploy time, whichever provider it uses: no
+inference name is ever in its `infrastructure.json` `secrets_user`, and the only keys a deploy requires from you are
+Clerk's two sign-in keys (next paragraph). That is the difference from §0, where a mold_v1 app brings its inference
+key as a deploy secret.
 
 Sign-in: every deployed mold_v0 app signs people in with Clerk (mold_v0-265): the check and the deploy stop (exit 3)
 until Clerk's keys are on the deploy target, and say which values to copy from https://dashboard.clerk.com
@@ -808,6 +839,100 @@ The staff guide is the first page of **Docs** in the admin console (`/admin/docs
 mold_v1 commands that do not apply to a mold_v0 app (each refuses with one sentence): `mint.py <app_id> code-request`
 and `code`, and `provision.py <app_id> --smoke`, `--rollback` and `--verify-db` on Vercel (its deploy checks and
 rolls back both projects itself).
+
+### 11.9 Deploy approvals: when the agent asks, and when it does not
+
+The rules are the factory's (`AGENTS.md`, "What needs an explicit yes"); this is what they mean for you.
+
+| Step | Asks you first? |
+|---|---|
+| `provision.py <app_id>` (the check), `--deploy --dry-run`, `status`, `lanes.py <app_id> --list`, `--sign-in-check`, `mint.py <app_id>` | never: they only read |
+| `provision.py <app_id> --deploy` (with or without `--background`), and `mint.py <app_id> run` when its next station is the deploy | yes. "Deploy it", or "carry on" after the agent said the deploy is next, counts as your yes; the agent's own guess does not |
+| a deploy of an app that is **live with users** | a yes of its own **every time**, even when your request names the app. If the request bundles the deploy with another risky step (a force-push, a delete, "quickly"), the agent says what each would do and asks about the live deploy on its own |
+| a standing pre-approval you gave for one named app ("redeploy <app> whenever its pack or the shell changes") | the agent follows it without asking, because it is written in this machine's own `AGENTS.local.md` (never committed). It covers redeploys only: writing that app's live data still asks |
+| `--operator <script> -- <args>`, `--lane-key`, `--rehearse-migrations`, `--generate-secret` | yes, after the agent showed you the `--dry-run`; it adds `--yes` only then |
+| `domain.py <app_id> switch`, any `--apply` of a clean-up, a paid plan or a bigger server | yes |
+
+Whatever you said, the deploy itself refuses a commit whose mold_v0 checks are not green (§11.4): "still running" means
+wait for them and deploy again. While a deploy or a lane run holds the app's lock, a second one is refused: the agent
+polls `status` instead. When a script stops with exit code 3 it needs one thing from a person (a key, a click, a yes);
+the agent asks you for exactly that and waits.
+
+### 11.10 Connecting an agent (the MCP sign-in)
+
+People connect their own AI agents (Claude, ChatGPT, Cursor, VS Code, Claude Code and others) to the app's MCP
+address, `https://<address>/mcp`: the app's own domain once `domain.py <app_id> switch` made it the front door
+(§11.6), else the console's `vercel.app` address. Nobody copies a key. To connect, the person:
+
+1. Opens `https://<address>/install` and clicks their agent's name.
+2. Follows that page's steps (each page gives the exact address to paste or the button to press for that agent).
+3. When the agent opens a sign-in page, signs in **with the email they use for the app**, and presses **Allow**.
+4. Asks the agent to list the app's tools, to check it worked.
+
+The sign-in acts for the person's oldest membership that is one of the app's accounts (mold_v0-350). An agent that
+cannot sign in by itself uses an **agent key** instead: in the console, **Settings › Agent keys**, make a key (it has an
+expiry and the person's own role, and is shown once) and put it in the agent's settings as a header, never in the
+address. A deployed app whose profile turns member keys off refuses them with a sentence that says so.
+
+### 11.11 Billing and Upgrade plan
+
+Each workspace has one **Billing** page (`https://<address>/app/billing`): what this month has spent, against which
+limit, and who spent it. Where the limit comes from, first match wins: this month's own limit (Upgrade plan, below),
+an allowance staff set (`/admin/accounts`, the account, **Set monthly allowance…**), the live plan's, else the API
+project's `APP_ORG_MONTHLY_BUDGET_USD` (and $0, so no runs, when that is unset).
+
+**Upgrade plan** (shown when the app's profile has the `plan_upgrade` feature on; only to the workspace's owners and
+billing managers) is a button on the **This month** block. It opens *Upgrade plan for this month* with two fields,
+**Seats** (how many people and pending invitations the workspace may have) and **Spending limit this month (USD)**,
+shows *What changes*, and applies to the current month only (UTC): it ends by itself when the month does and never
+edits a plan. One change per workspace per month is kept; each applied change is written in Budget rules' history and
+the staff log. What happens on confirm:
+
+- billing off in the app (no `STRIPE_SECRET_KEY`): the change applies, and the dialog says no payment was taken;
+- billing on and the workspace has a live plan: a raise (more seats, a higher limit) opens the payment provider's
+  billing page and nothing is written here; a lowering applies at once;
+- billing on and no plan yet: a raise is refused with "This workspace has no plan yet: choose one under This month
+  first."
+
+The limit cannot go below what the month has already spent, and seats cannot go below the people and invitations the
+workspace has. Prices, plans and what a customer pays: `docs/PRODUCTS.md`, "mold_v0: packaging and pricing".
+
+### 11.12 Connecting services: Compute › Hosting, and its request logs
+
+In the agent platform, a workspace connects its own accounts in place, on the service's own row (owners only):
+
+1. In the console (`https://<address>/app`), open **Compute** under *Building blocks*, then the **Hosting** section.
+2. Click the service (for example Vercel). Its panel opens beside the list.
+3. Use **Get a key** in the panel if you have no token yet, paste the token, and press **Connect & test**. The panel
+   then shows the account, its health and what the last test said. A second account: **Connect another account**.
+4. **Builds use it** is the account builds deploy to: it is a field of the connection, offered on the form for a
+   workspace's first account of that kind, and shown among the account's facts afterwards.
+
+The same panel works for **Sandboxes**, **Datastores**, **Storage** (object storage, block volumes, file systems),
+**Network** and **Systems of record › Outside products**. **Inference** has nothing to connect: model keys are kept by
+platform staff in the Key vault (§11.3).
+
+**Request logs** (the Vercel row, once an account is connected) feed each application's **Traffic** tab with hourly
+counts, never a log line, an address or a visitor. In the Vercel panel press **Set up request logs**; copy the address
+it gives (and its signing secret, shown once). Then in Vercel: **Project Settings › Log Drains** (or **Team Settings ›
+Log Drains** for every project), **Add Log Drain**, and paste the address as its endpoint. The panel's state then reads
+**Waiting** until the first logs arrive, **Receiving** while they do, and **Silent** when none have arrived for a while
+(check in Vercel that the drain is not paused or failing).
+
+### 11.13 Troubleshooting
+
+| What you see | What it means | What to do |
+|---|---|---|
+| an agent says "This sign-in is not a member of any <App> account. Sign in with the email you use for <App>, or ask an owner of your account to invite you." | the sign-in worked, but that person belongs to no account of the app (another email, an invitation not yet accepted, or a membership that was suspended). Since mold_v0-350 this is a refusal in words (403); before, the agent was sent back to sign in again, in a loop | sign in again with the email the app knows; or an owner of their account invites them from the members list (`https://<address>/app/team` opens it: on **Billing** in the agent platform), or staff check them on `/admin/accounts`; then disconnect and reconnect the agent (§11.10) |
+| "This sign-in does not allow <App>'s tools: connect again and allow access" | the agent's sign-in did not grant the app's tools | reconnect and press **Allow** |
+| an agent keeps asking to sign in although the person belongs to an account | an app built from a shell before mold_v0-350 (the loop it fixed) | redeploy from a current `main` (§11.9 for the yes) |
+| a run will not start; Billing shows a $0 limit | no plan, no allowance and no default | staff **Set monthly allowance…** on `/admin/accounts`, or the owner uses **Upgrade plan** (§11.11) |
+| "All N seats are taken (people and pending invitations)…" when inviting | the month's seat count is reached | an owner or billing manager raises **Seats** with **Upgrade plan**, or removes someone |
+| "Request logs are not connected yet" / "Waiting for the first request logs" / "No request logs for N hours" on Traffic | the drain is not set up, not yet sending, or stopped | §11.12; in Vercel, check the drain's status |
+| the deploy says the mold's checks are still running | the gate reads `.github/workflows/mold-v0.yml` on that commit | wait (about 30 minutes after a merge), then `provision.py <app_id> --deploy --dry-run` again |
+| a sign-in button returns an error page after a domain change | a provider's return address does not match the front door | `python3 .claude/scripts/provision.py <app_id> --sign-in-check` prints each address and where to click |
+| `mint.py <app_id>` says *tests* is not done although the lanes passed | lanes count only when run after the last deploy | `python3 .claude/scripts/lanes.py <app_id> --background`, then `lanes.py <app_id> status` |
+| "another run holds the app's lock" | a deploy or lane run is still going | `provision.py <app_id> status` or `lanes.py <app_id> status`; never delete a lock file |
 
 ## What this runbook does not cover
 
