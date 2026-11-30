@@ -82,7 +82,10 @@ export const SHOWN: Readonly<Record<string, () => boolean>> = {
  * The dynamic routes whose answer depends on data: an account's slug, and Clerk's own sign-in and sign-up steps. (A
  * record's key is the other: its area is checked above, the record by its page.)
  */
-export const OPEN: readonly string[] = ['/admin/accounts/[slug]', '/admin/recipes/[id]', '/app/settings/[group]', '/auth/sign-in/[[...sign-in]]', '/auth/sign-up/[[...sign-up]]'];
+// mold_v0-352: only those the build has (a page its flags switch off, /admin/recipes/[id] without workspace_recipes and
+// agent_harness, is left out of the generated routes, so it is not open either).
+export const OPEN: readonly string[] = ['/admin/accounts/[slug]', '/admin/recipes/[id]', '/app/settings/[group]', '/auth/sign-in/[[...sign-in]]', '/auth/sign-up/[[...sign-up]]']
+  .filter((r) => (manifest as { routes: string[] }).routes.includes(r));
 
 type Seg = { kind: 'static'; name: string } | { kind: 'one' | 'many' | 'any'; name: string };
 const seg = (s: string): Seg => {

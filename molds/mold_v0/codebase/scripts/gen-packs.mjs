@@ -2519,7 +2519,13 @@ for (const x of ["packs", "host"]) SHELL_APP_SEGMENTS.add(x);
 // mold_v0-261: Admin › Agent profiles (one page since mold_v0-267: a profile opens in its modal), agent_harness's too
 // (since mold_v0-284 Agent configuration's Profiles tab, its own address leading there, unless the Records group lists it).
 const FEATURE_PAGES = { nested_runs: ["/app/agent/runs", "/app/agent/runs/[id]"], agent_harness: ["/app/agent", "/admin/agent", "/admin/agent-profiles"], record_pages: ["/app/runs/[id]"], teams: ["/app/settings/teams/[id]"], run_analytics: ["/app/run-analytics", "/admin/run-analytics"] };
+// mold_v0-352: pages that need every one of several flags (each calls notFound() unless all are on): off when any is.
+const FEATURE_PAGES_ALL = [
+  { flags: ["nested_runs", "agent_harness"], pages: ["/admin/programs"] },
+  { flags: ["workspace_recipes", "agent_harness"], pages: ["/admin/recipes", "/admin/recipes/[id]"] },
+];
 const OFF_PAGES = [...Object.entries(FEATURE_PAGES).filter(([id]) => !FEATURE_ON[id]).flatMap(([, list]) => list),
+  ...FEATURE_PAGES_ALL.filter((x) => x.flags.some((f) => !FEATURE_ON[f])).flatMap((x) => x.pages),
   // mold_v0-283: Data repositories, a page of the build only with a workspace_files repository.
   ...(workspaceFilesRepositories.length ? [] : ["/admin/repositories"])];
 {

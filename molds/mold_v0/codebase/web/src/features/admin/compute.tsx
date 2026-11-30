@@ -301,11 +301,11 @@ const STATUS: Record<Status, ReactNode> = {
 };
 
 /** Used against limit as a bar: one fill, or stacked parts (ours, others, free) when given. */
-function Meter({ used, limit, parts, status }: { used: number; limit: number; parts?: LimitRow['parts']; status: Status | null }) {
+function Meter({ used, limit, parts, status, label }: { used: number; limit: number; parts?: LimitRow['parts']; status: Status | null; label: string }) {
   const w = (x: number) => `${Math.min(100, Math.max(0, (x / limit) * 100))}%`;
   const fill = status === 'binding' ? 'bg-destructive' : status === 'near' ? 'bg-amber-500' : 'bg-primary';
   return (
-    <div className='bg-muted flex h-1.5 w-full overflow-hidden rounded-full' role='meter' aria-valuemin={0} aria-valuemax={limit} aria-valuenow={used}>
+    <div className='bg-muted flex h-1.5 w-full overflow-hidden rounded-full' role='meter' aria-label={label} aria-valuemin={0} aria-valuemax={limit} aria-valuenow={used}>
       {parts ? parts.map((p) => <div key={p.label} className={p.className} style={{ width: w(p.n) }} title={`${p.label}: ${p.n}`} />)
         : <div className={fill} style={{ width: w(used) }} />}
     </div>
@@ -373,7 +373,7 @@ function Limits({ s, onEditing }: { s: Summary; onEditing: (key: string, on: boo
         : r.limit != null && r.used != null ? (
           <span className='flex flex-col gap-1.5'>
             <span className='text-sm tabular-nums'>{r.used} <span className='text-muted-foreground'>of {r.limit}</span></span>
-            <Meter used={r.used} limit={r.limit} parts={r.parts} status={r.status} />
+            <Meter used={r.used} limit={r.limit} parts={r.parts} status={r.status} label={`${r.label}: ${r.used} of ${r.limit}`} />
           </span>
         ) : r.setting ? <Mono>{String(r.setting.value)}</Mono> : <span className='text-muted-foreground'>—</span>
     ) },
@@ -440,7 +440,7 @@ function RunLimits({ s }: { s: Summary }) {
         : x.limit != null && x.used != null ? (
           <span className='flex flex-col gap-1.5'>
             <span className='text-sm tabular-nums'>{x.used} <span className='text-muted-foreground'>of {x.limit}</span></span>
-            <Meter used={x.used} limit={x.limit} status={x.status} />
+            <Meter used={x.used} limit={x.limit} status={x.status} label={`${x.label}: ${x.used} of ${x.limit}`} />
           </span>
         ) : <span className='text-muted-foreground'>—</span>
     ) },
