@@ -119,6 +119,7 @@ SECONDS = {
     "test:mcp-prompts": 10,
     "test:mcp-tools": 7,
     "test:mcp-token-account": 3,
+    "test:off-pages-meter": 3,
     "test:member-keys": 5,
     "test:merged-tabs": 4,
     "test:metrics": 33,
