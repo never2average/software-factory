@@ -147,11 +147,11 @@ async function treeActor(parent: H.SessionRow, role: string | null): Promise<{ k
   return { kind: "person", user: parent.started_by, name: parent.started_by_name, role: r };
 }
 
-async function programSide(parent: H.SessionRow, actor: Awaited<ReturnType<typeof treeActor>>, profileId: string | null, config: ProgramConfig | null): Promise<{ side: ProgramSide; profile: { id: string; version: number } | null }> {
+async function programSide(parent: H.SessionRow, actor: Awaited<ReturnType<typeof treeActor>>, profileId: string | null, config: ProgramConfig | null): Promise<{ side: ProgramSide; profile: { id: string; name: string; version: number } | null }> {
   const p = parent.policy;
   // A child with no program of its own: its parent's policy, with nothing to intersect against but itself.
   if (!config && !profileId) {
-    return { profile: parent.profile_id && parent.profile_version ? { id: parent.profile_id, version: parent.profile_version } : null,
+    return { profile: parent.profile_id && parent.profile_version ? { id: parent.profile_id, name: p.profile?.name ?? parent.profile_id, version: parent.profile_version } : null,
       side: { flavour: p.flavour, model: p.model, provider: p.provider, hooks: resolveHooks(flavourOf(p.flavour)!), web: effectiveWeb(p), tools_rule: p.governance?.tools ?? null, retention_days: p.governance?.retention_days ?? null,
         credentials: p.credentials ?? [], vault_keys: p.vault_keys ?? [], inference_key: p.inference_key ?? null, free_tools: p.tools.filter((t) => !!workspaceToolOf(t)), uploads: p.uploads ?? [], files: p.files ?? [], recipes: p.recipes ?? [] } };
   }
@@ -163,7 +163,7 @@ async function programSide(parent: H.SessionRow, actor: Awaited<ReturnType<typeo
   const g = eff.governance;
   const web = g ? effectiveWeb({ web: base.web, governance: g }) : effectiveWeb(base);
   const owner = actor.kind === "person" && actor.role === "owner";
-  return { profile: { id: row.id, version: row.version },
+  return { profile: { id: row.id, name: row.name, version: row.version },
     side: { flavour: flavour.id, model: eff.model, provider: eff.provider, hooks: resolveHooks(flavour, {}), web, tools_rule: g?.tools ?? null, retention_days: g?.retention_days ?? null,
       credentials: owner ? eff.keys.flatMap((k) => (k.kind === "workspace" ? [k.name] : [])) : [],
       vault_keys: eff.keys.flatMap((k) => (k.kind === "platform" ? [{ provider: k.provider, label: k.label, env: k.env }] : [])),
@@ -190,11 +190,12 @@ async function buildChild(parent: H.SessionRow, handleId: string, a: { name: str
   const nested: NestedPolicy = { root_id: parent.root_id ?? parent.id, parent_id: parent.id, depth: a.depth, can_spawn: canSpawn, is_child: true, handle: handleId, ...(a.candidate ? { candidate: true } : {}) };
   policy.nested = nested;
   policy.tools = [...new Set([...policy.tools, ...toolNames(canSpawn, true)])];
-  if (profile) policy.profile = { id: profile.id, name: parent.policy.profile?.name ?? profile.id, version: profile.version };
+  // mold_v0-351: the child's own profile's name (its program's agent_profile), never its parent's.
+  if (profile) policy.profile = { id: profile.id, name: profile.name, version: profile.version };
   if (policy.workspace) policy.workspace = { ...policy.workspace, context: { ...policy.workspace.context, text: `${policy.workspace.context.text}\n\n${childNote(a.name, a.schema)}` } };
   const body = `${a.prompt}${a.inputs && typeof a.inputs === "object" && Object.keys(a.inputs as object).length ? `\n\nInputs:\n${JSON.stringify(a.inputs)}` : ""}`;
   if (body.length > H.MAX_MESSAGE_CHARS) throw new PackError(`inputs: too long for a child's first message (at most ${H.MAX_MESSAGE_CHARS} characters in all)`, 413);
-  return { policy, title: a.name, message: body, profile };
+  return { policy, title: a.name, message: body, profile: profile ? { id: profile.id, version: profile.version } : null };
 }
 
 // ---------------------------------------------------------------- the wake's calls (MCP tools)

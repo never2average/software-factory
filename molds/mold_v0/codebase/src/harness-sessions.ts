@@ -78,12 +78,20 @@ export interface SessionRow {
   profile_id: string | null; profile_version: number | null; record_area: string | null; record_key: string | null; session_number: number | null;
   /** mold_v0-291 (flag nested_runs): where it sits in its tree, and what is carved out for and spent by its children. */
   parent_id: string | null; root_id: string | null; depth: number; ref: string | null; carved_usd: string | number; children_spent_usd: string | number; program_id: string | null; program_version: number | null;
+  /** mold_v0-351: the name its profile had at the version it froze (agent_profile_versions; PROFILE_NAME), when selected. */
+  profile_name?: string | null;
 }
 export interface Checkpoint { seq: number; key: string; sha256: string; bytes: number; at: string; run_id: string }
 const COLS = `id, org_id, title, started_by, started_by_name, state, in_turn, state_reason, pause_requested_at, stop_requested_at, flavour, model, provider,
   policy, harness_session, checkpoint, checkpoint_seq, budget_usd, spent_usd, reserve_usd, crash_spent_usd, wakes, crashes, web_calls, current_run_id,
   last_activity_at, created_at, updated_at, ended_at, archived_at, retention_until, pruned_at, profile_id, profile_version, record_area, record_key,
   parent_id, root_id, depth, ref, carved_usd, children_spent_usd, program_id, program_version, session_number`;
+/**
+ * mold_v0-351: a session's profile name, read from the profile version it froze (`t` is the sessions table's name or
+ * alias in the query). The name copied into its policy can be wrong: a child started before mold_v0-351 copied its
+ * parent's, so a nested session showed the parent's profile name beside its own id.
+ */
+const PROFILE_NAME = (t: string) => `(SELECT v.name FROM agent_profile_versions v WHERE v.profile_id = ${t}.profile_id AND v.version = ${t}.profile_version) AS profile_name`;
 
 export interface RequestView { id: string; kind: RequestKind; subject: string; /** The tool's own title (a workspace tool), else the subject in plain words. */ subject_title: string; detail: Record<string, unknown>; status: string; decided_by: string | null; decided_at: string | null; reason: string | null; created_at: string; expires_at: string | null }
 export interface MessageView { id: number; role: "person" | "agent" | "system"; body: string; status: string | null; by: string | null; cost_usd: number | null; at: string; run_id: string | null }
@@ -251,7 +259,7 @@ function view(r: SessionRow, a: Actor, pending: RequestView | null, slug?: strin
       return { allowed: permissions(r, a).raise, why, why_code: code, floor_usd: money(committedUsd(r)) };
     })(),
     ...(r.root_id ? { nested: { ref: r.ref, parent_id: r.parent_id, root_id: r.root_id, depth: r.depth, program: r.program_id, carved_usd: money(num(r.carved_usd)), children_spent_usd: money(num(r.children_spent_usd)) } } : {}),
-    profile: r.profile_id && r.profile_version ? { id: r.profile_id, name: r.policy?.profile?.name ?? r.profile_id, version: r.profile_version } : null,
+    profile: r.profile_id && r.profile_version ? { id: r.profile_id, name: r.profile_name ?? (r.policy?.profile?.id === r.profile_id ? r.policy.profile.name : null) ?? r.profile_id, version: r.profile_version } : null,
     record: r.record_area && r.record_key ? { area: r.record_area, key: r.record_key } : null,
   };
 }
@@ -277,7 +285,7 @@ async function loadPlatformCeiling(orgId: number): Promise<number> {
 export async function rowOf(q: Queryable, orgId: number | null, id: string, lock = false): Promise<SessionRow> {
   if (!SESSION_ID.test(String(id))) throw new PackError("no such session", 404);
   const [r] = await q.query<SessionRow>(
-    `/* tenant: by session id, within the caller's workspace when it has one (staff: any) */ SELECT ${COLS} FROM harness_sessions
+    `/* tenant: by session id, within the caller's workspace when it has one (staff: any) */ SELECT ${COLS}, ${PROFILE_NAME("harness_sessions")} FROM harness_sessions
       WHERE id = $1 AND ($2::int IS NULL OR org_id = $2)${lock ? " FOR UPDATE" : ""}`, [String(id), orgId]);
   if (!r) throw new PackError("no such session", 404);
   return r;
@@ -533,7 +541,7 @@ export async function listSessions(orgId: number | null, actor: Actor, opts: { l
   const limit = Math.min(Math.max(Math.trunc(Number(opts.limit ?? 200)) || 200, 1), 500);
   return read(async (q) => {
     const rows = await q.query<SessionRow & { slug: string | null }>(
-      `/* tenant: the caller's workspace (staff: every workspace) */ SELECT ${COLS.split(",").map((c) => `s.${c.trim()}`).join(", ")}, o.slug
+      `/* tenant: the caller's workspace (staff: every workspace) */ SELECT ${COLS.split(",").map((c) => `s.${c.trim()}`).join(", ")}, ${PROFILE_NAME("s")}, o.slug
          FROM harness_sessions s JOIN organizations o ON o.id = s.org_id
         WHERE ($1::int IS NULL OR s.org_id = $1) ORDER BY s.last_activity_at DESC, s.id DESC LIMIT $2`, [orgId, limit]);
     const pend = rows.length ? await q.query<Parameters<typeof requestView>[0] & { session_id: string }>(
@@ -551,7 +559,7 @@ export async function listSessions(orgId: number | null, actor: Actor, opts: { l
 export async function recordSessions(orgId: number, record: { area: string; key: string }, actor: Actor, limit = 5): Promise<{ total: number; sessions: SessionView[] }> {
   if (!agentHarnessOn()) return { total: 0, sessions: [] };
   return read(async (q) => {
-    const rows = await q.query<SessionRow>(`SELECT ${COLS} FROM harness_sessions WHERE org_id = $1 AND record_area = $2 AND record_key = $3 ORDER BY created_at DESC, id DESC LIMIT $4`,
+    const rows = await q.query<SessionRow>(`SELECT ${COLS}, ${PROFILE_NAME("harness_sessions")} FROM harness_sessions WHERE org_id = $1 AND record_area = $2 AND record_key = $3 ORDER BY created_at DESC, id DESC LIMIT $4`,
       [orgId, record.area, record.key, Math.min(Math.max(Math.trunc(limit) || 5, 1), 50)]);
     const [n] = await q.query<{ n: number }>("SELECT count(*)::int AS n FROM harness_sessions WHERE org_id = $1 AND record_area = $2 AND record_key = $3", [orgId, record.area, record.key]);
     return { total: n?.n ?? rows.length, sessions: rows.map((r) => view(r, actor, null)) };
@@ -571,7 +579,7 @@ export async function recordsSessions(orgId: number, records: readonly { area: s
   if (!agentHarnessOn() || !records.length) return { total: 0, sessions: [] };
   const args = [orgId, records.map((r) => r.area), records.map((r) => r.key)];
   return read(async (q) => {
-    const rows = await q.query<SessionRow>(`/* tenant: OF_RECORDS starts with org_id = $1 */ SELECT ${COLS} FROM harness_sessions WHERE ${OF_RECORDS} ORDER BY last_activity_at DESC, id DESC LIMIT ${Math.min(Math.max(Math.trunc(limit) || 10, 1), 50)}`, args);
+    const rows = await q.query<SessionRow>(`/* tenant: OF_RECORDS starts with org_id = $1 */ SELECT ${COLS}, ${PROFILE_NAME("harness_sessions")} FROM harness_sessions WHERE ${OF_RECORDS} ORDER BY last_activity_at DESC, id DESC LIMIT ${Math.min(Math.max(Math.trunc(limit) || 10, 1), 50)}`, args);
     const [n] = await q.query<{ n: number }>(`/* tenant: OF_RECORDS starts with org_id = $1 */ SELECT count(*)::int AS n FROM harness_sessions WHERE ${OF_RECORDS}`, args);
     return { total: n?.n ?? rows.length, sessions: rows.map((r) => view(r, actor, null)) };
   });
@@ -1514,7 +1522,7 @@ export async function sweepHarnessSessions(now = new Date()): Promise<HarnessSwe
         RETURNING x.id, x.session_id, x.org_id, x.kind, x.subject`, [now]);
     for (const r of rows) {
       // mold_v0-267: under a governance policy a request left past its window closes the session (approval_timeout).
-      const [gs] = await q.query<SessionRow>(`SELECT ${COLS} FROM harness_sessions WHERE id = $1 AND org_id = $2`, [r.session_id, r.org_id]);
+      const [gs] = await q.query<SessionRow>(`SELECT ${COLS}, ${PROFILE_NAME("harness_sessions")} FROM harness_sessions WHERE id = $1 AND org_id = $2`, [r.session_id, r.org_id]);
       if (gs?.policy?.governance && r.kind === "web" && gs.state === "awaiting" && !gs.current_run_id) {
         await endSession(q, gs, "failed", `approval_timeout: ${r.subject}`);
         await systemMessage(q, { id: r.session_id, org_id: r.org_id }, `Nobody answered the request for ${requestWords(r.kind, r.subject, gs.policy)} in time: the session ended (approval_timeout).`);

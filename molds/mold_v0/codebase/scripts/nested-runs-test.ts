@@ -510,9 +510,17 @@ try {
     // No provider key or broader token in what the child sees.
     assert.ok(!JSON.stringify(p).toLowerCase().includes("freestyle"), "no sandbox provider in its policy");
     assert.equal((await db.query("SELECT 1 FROM gateway_tokens WHERE run_id = $1 AND array_length(providers, 1) > 1", [c.run.id])).length, 0, "its gateway token is its own run's, for its provider only");
+    // mold_v0-351: a child shows its own profile (its program's agent_profile), id and name, never its parent's name; a
+    // child started before (its parent's name copied into its policy) reads its own name from the version it froze.
+    assert.deepEqual(p.profile, { id: wide.id, name: `Wide ${STAMP}`, version: wide.version }, "the child freezes its own profile's name");
+    const label = async () => ({ one: (await H.readSession(org.orgId, h.session_id!, person)).profile, listed: (await H.listSessions(org.orgId, person)).find((x) => x.id === h.session_id)?.profile, root: (await H.readSession(org.orgId, root.s.id, person)).profile?.name });
+    assert.deepEqual(await label(), { one: { id: wide.id, name: `Wide ${STAMP}`, version: wide.version }, listed: { id: wide.id, name: `Wide ${STAMP}`, version: wide.version }, root: `Narrow ${STAMP}` });
+    await db.query("UPDATE harness_sessions SET policy = jsonb_set(policy, '{profile,name}', to_jsonb($2::text)) WHERE id = $1", [h.session_id, `Narrow ${STAMP}`]);
+    assert.equal((await label()).one?.name, `Wide ${STAMP}`, "a child kept from before still shows its own profile's name");
+    assert.equal((await label()).listed?.name, `Wide ${STAMP}`, "in the list too");
     await finish(c);
     await finish(root.c, "parked");
-    ok("governance: a child's allowlist is the intersection, it can never ask, and approving a request for it is refused");
+    ok("governance: a child's allowlist is the intersection, it can never ask, and approving a request for it is refused; it shows its own profile's name");
   }
 
   // ---------- 8 and 9. tenant isolation and redaction ----------
