@@ -1,6 +1,7 @@
 # Per-workspace inference cost model (mold_v1 on Cloudflare Workers AI)
 
-This costs the default provider only. An app stamped with `inference_provider: vercel_ai_gateway` runs
+Sections 1 to 7 cost mold_v1; section 8 the mold_v0 audit product's ceilings; section 9 the mold_v0 agent platform's
+measured run, database and hosting costs. For mold_v1, this costs the default provider only. An app stamped with `inference_provider: vercel_ai_gateway` runs
 `anthropic/claude-sonnet-5` through the Vercel AI Gateway on `AI_GATEWAY_API_KEY` (`docs/INTAKE.md`, Inference
 providers) and its per-turn price is `PLACEHOLDER` — nothing below applies to it, and no gateway turn has been measured.
 
@@ -324,3 +325,56 @@ by the shell's own inference gateway for every call a run makes, and shown per r
 Until the two placeholders are measured, the ceilings are the only figures: a company's worst case is at most US$500
 per audit kind per month, and the staff-set monthly allowance (`docs/PRODUCTS.md`, "mold_v0: packaging and pricing")
 caps the whole account below that.
+
+## 9. The agent platform (`example_platform`, mold_v0): measured run costs, database, hosting
+
+A mold_v0 app's model spend is per **run**; on this product every run so far is an agent session (kind
+`_agent/session`: a build, a self-improvement step, or the weekly analytics scan with the sessions it starts). The
+shell's inference gateway meters every call, and the run's cost is the larger of its recorded cost and its gateway
+usage, as the shell's own allowance check counts it (`src/run-spend.ts`).
+
+**Measured** with `python3 .claude/scripts/app_usage.py <app_id> --days 30 --json` on 2026-11-29 at 18:08 UTC: read-only,
+in the app's own database, one workspace at a time under row-level security; only counts and money leave it.
+
+| Figure | Value | Kind |
+|---|---|---|
+| runs in the 30 days to 2026-11-29 | 6, all `_agent/session`, all in one workspace; cost basis `recorded` | measured |
+| model spend in those 30 days | US$1.9872 (US$0.3312 a run on average) | measured |
+| by day | 2026-11-09: 1 run, US$0.1237 · 2026-11-16: 2 runs, US$0.9455 · 2026-11-23: 2 runs, US$0.8145 · 2026-11-28: 1 run, US$0.1035 | measured |
+| a day with one session | US$0.10 to US$0.12 | measured (two days) |
+| a weekly-scan day (Mondays; the pack's **Weekly analytics scan** runs at 06:00 UTC on a 7-day window) | US$0.81 to US$0.95 for the day's two runs. The report sums by day and kind, so it does not say which of the two is the scan and which a session the scan started | measured (two Mondays) |
+| the weekly scan over a month | about US$3.5 to US$4.1 (the two Mondays above × 52 / 12) | derived from measured |
+| ceilings that bound it | US$20 a run, US$400 per kind per workspace per month (`application.json` `profile.limits.runs`) | from state |
+
+**Database** (`reports/db-usage/<app_id>.json`, generated 2026-11-29 at 18:00 UTC through the Vercel integration, period
+2026-11-01 to 2026-12-01): the app's Neon project is on the **Launch** plan (paid), and in the month so far used
+538.596 CU-hours of compute, 0.531 GB of data transfer, and reported 0.0 GB of storage.
+
+| Line | Value | Kind |
+|---|---|---|
+| Neon Launch compute | US$0.106 per CU-hour; suspended compute accrues no CU-hours | fetched https://neon.com/pricing, 2026-11-30 |
+| Neon Launch storage | US$0.35 per GB-month | fetched, same page and date |
+| Neon Launch transfer | 500 GB per project per month included, then US$0.10/GB; no monthly minimum | fetched, same page and date |
+| compute so far this month | 538.596 × US$0.106 = **about US$57.09** (1 to 29 November), an average of about 0.78 CU around the clock; the largest line here, about 29 times the month's model spend | measured × fetched |
+| transfer | US$0 (0.531 GB, inside the 500 GB) | measured × fetched |
+
+**Hosting and the rest.**
+
+| Line | Value | Kind |
+|---|---|---|
+| Vercel plan list prices | Hobby US$0 a month; Pro US$20 a month per developer seat, with US$20 of included usage credit | fetched https://vercel.com/pricing, 2026-11-30 |
+| which Vercel plan the app's two projects are on, and their function and bandwidth use | PLACEHOLDER: not read by the factory | placeholder |
+| the model each session runs, and its token price | PLACEHOLDER: set in the console's **Agent configuration**, which the factory does not read; the measured run costs above already include it | placeholder |
+| sandbox provider (where sessions run code) | PLACEHOLDER: its bill is the provider's, not metered by the shell | placeholder |
+| a build of an application end to end (the *Build an application* profile) | PLACEHOLDER: the 30-day report does not split sessions by profile; the console's **Overview** and each build record show a build's cost | placeholder |
+| sessions per workspace per month, workspaces per customer | PLACEHOLDER: one workspace has run sessions so far | placeholder |
+
+```
+cost_month(example_platform) = neon_compute_cu_hours * 0.106 + neon_storage_gb * 0.35     # fetched 2026-11-30
+                             + vercel_plan + vercel_usage                                  # PLACEHOLDER
+                             + sum(session costs)       # measured: about 3.5-4.1 a month for the weekly scan alone,
+                                                        # 0.10-0.12 per single session seen so far
+                             + sandbox_provider                                            # PLACEHOLDER
+```
+
+Re-run `app_usage.py <app_id> --days 30 --json` and re-fetch both price pages before quoting a figure.
