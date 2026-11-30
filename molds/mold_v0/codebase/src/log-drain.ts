@@ -222,6 +222,9 @@ const DURATION_IN_MESSAGE = /\bDuration:\s*([0-9]+(?:\.[0-9]+)?)\s*ms\b/;
 export interface DrainRequest { deployment_id?: string; project_id?: string; host?: string; status?: number; duration_ms?: number; at: number }
 
 /** The requests of a delivery's lines (see the header: a line with a status code is a request; a requestId joins lines). */
+/** mold_v0-353: how far ahead of the server's clock a line's timestamp may be (clock drift); a later one is dropped. */
+export const FUTURE_SKEW_MS = 5 * 60_000;
+
 export function requestsOf(lines: Record<string, unknown>[], o: Pick<LogDrainOptions, "sources" | "environments">, now = Date.now()): DrainRequest[] {
   const byId = new Map<string, DrainRequest>(), loose: DrainRequest[] = [];
   for (const l of lines) {
@@ -238,6 +241,9 @@ export function requestsOf(lines: Record<string, unknown>[], o: Pick<LogDrainOpt
     let duration = num(l.durationMs) ?? num(l.duration) ?? num(proxy.durationMs) ?? num(proxy.duration);
     if (duration === undefined && typeof l.message === "string") { const m = DURATION_IN_MESSAGE.exec(l.message); if (m) duration = Number(m[1]); }
     const at = num(l.timestamp) ?? num(proxy.timestamp) ?? now;
+    // mold_v0-353: a line dated in the future (a wrong clock, or a forged line) would open a report window that has not
+    // happened yet: dropped, as a line without a status is.
+    if (at > now + FUTURE_SKEW_MS) continue;
     const r: DrainRequest = { deployment_id: str(l.deploymentId), project_id: str(l.projectId), host: str(proxy.host) ?? str(l.host), at,
       ...(status !== undefined && status >= 100 && status <= 599 ? { status: Math.trunc(status) } : {}),
       ...(duration !== undefined && duration >= 0 && duration < 86_400_000 ? { duration_ms: duration } : {}) };

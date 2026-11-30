@@ -49,6 +49,15 @@ try {
     assert.equal(reqs.length, 2, "r1 is one request; build lines, other environments and lines without status are not requests");
     assert.deepEqual({ status: reqs[0]!.status, d: reqs[0]!.duration_ms, at: reqs[0]!.at }, { status: 502, d: 42.5, at: 1000 });
     assert.equal(reqs[1]!.at, 5000, "no timestamp: now");
+    // mold_v0-353: a line dated past the allowed clock drift opens no future window; one within it is kept.
+    const now = Date.UTC(2026, 10, 30, 12);
+    const timed = ld.requestsOf([
+      { deploymentId: "dpl_1", source: "static", statusCode: 200, timestamp: now + ld.FUTURE_SKEW_MS + 1 },
+      { deploymentId: "dpl_1", source: "static", statusCode: 200, timestamp: now + 3 * 3_600_000 },
+      { deploymentId: "dpl_1", source: "static", statusCode: 200, timestamp: now + ld.FUTURE_SKEW_MS },
+      { deploymentId: "dpl_1", source: "static", statusCode: 200, timestamp: now - 60_000 },
+    ], { sources: null, environments: null }, now);
+    assert.deepEqual(timed.map((r) => r.at), [now + ld.FUTURE_SKEW_MS, now - 60_000], "lines dated past the drift allowance are dropped");
     assert.equal(ld.bucketOf(42.4), 42); assert.equal(ld.bucketOf(1234), 1200); assert.equal(ld.bucketOf(98765), 99000);
     assert.equal(ld.percentile({ "10": 94, "500": 6 }, 0.95), 500);
     assert.equal(ld.percentile({}, 0.95), null);
