@@ -50,7 +50,7 @@ const STATUS: Record<Status, [label: string, variant: 'default' | 'secondary' | 
 export type RunnersView = View;
 export const runnersCall = () => call<View>('GET');
 /** What the on-premises runner is for, in one sentence. */
-export const RUNNER_PURPOSE = "Runs that need your own network go to a runner you install there; it connects out and takes only this workspace's runs.";
+export const RUNNER_PURPOSE = "Runs that need your own network, or that you keep inside it, go to a runner you install there; it connects out and takes only this workspace's runs.";
 
 export function RunnersSection({ bare, onChanged }: { bare?: boolean; onChanged?: () => unknown } = {}) {
   const { data, reload: reloadOwn } = useOrgLoad(() => call<View>('GET'));
@@ -75,7 +75,7 @@ export function RunnersSection({ bare, onChanged }: { bare?: boolean; onChanged?
     try { await call('PUT', '/location', { location }); toast.success(location === 'on_premises' ? 'These runs now go to your own runner' : 'These runs now run hosted'); await reload(); }
     catch (e) { fail(e); } finally { setBusy(false); }
   };
-  const description = <>Some runs need to reach systems inside your own network ({data.kinds.map((k) => k.label).join(', ')}).
+  const description = <>These runs run hosted, or inside your own network when you choose that ({data.kinds.map((k) => k.label).join(', ')}).
       A runner you install there connects out to this app (nothing connects in), takes only this workspace&apos;s runs, and reaches only the hosts you allow.</>;
   const body = (
       <div className='flex flex-col gap-4'>

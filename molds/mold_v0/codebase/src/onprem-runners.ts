@@ -8,9 +8,10 @@
  *             sha256 stored, shown once, expiring after APP_RUNNER_ENROLL_HOURS, 24)
  *   enroll    the runner sends the token once (POST /api/runner/enroll): it is cleared, and the runner gets its own
  *             credential (orr_..., only its sha256 stored), bound to that row and so to that one workspace
- *   location  the workspace's choice for runs that need its private network: hosted (the default, and with no row) or
- *             on_premises, which needs one of its runners enrolled and online. A run of such a kind is routed when it is
- *             queued (runs.runner_location); switching moves the workspace's queued ones. Every other run is hosted.
+ *   location  the workspace's choice for runs that need its private network (and of kinds that declare on_premises:
+ *             true, mold_v0-354): hosted (the default, and with no row) or on_premises, which needs one of its runners
+ *             enrolled and online. A run of such a kind is routed when it is queued (runs.runner_location); switching
+ *             moves the workspace's queued ones. Every other run is hosted.
  *   poll      the runner asks, outbound only (POST /api/runner/poll, every few seconds; it never listens): it says what it
  *             is (version, host, capacity, the kinds its image has, its private allow list) and which run sandboxes it
  *             has, and gets the runs to start, each with a worker token bound to that run and that sandbox (exactly a
@@ -63,11 +64,22 @@ export const ENROLL_PREFIX = "ore_", CREDENTIAL_PREFIX = "orr_";
 /** The kinds of this build that may need a workspace's private network. */
 export const privateNetworkKinds = (): JobKind[] => jobKinds().filter((k) => (k as { private_network?: boolean }).private_network);
 /**
- * Whether this build offers on-premises runners at all: the app's profile turns them on (`onprem_runners: true`,
- * mold_v0-205; off by default), a kind needs the private network, and APP_ONPREM_RUNNERS does not switch them off.
+ * Whether a run of kind `k` may be carried out on premises (mold_v0-354): it needs the private network, or it declares
+ * `on_premises: true` (the workspace may keep its runs inside its own network; no private allow list for it).
  */
-// The features registry (mold_v0-219): the onprem_runners flag, asked for by a kind with private_network: true.
-export const onPremAvailable = () => featureOn("onprem_runners") && (ENV.APP_ONPREM_RUNNERS ?? "").toLowerCase() !== "off" && privateNetworkKinds().length > 0;
+export const mayRunOnPremises = (k: unknown): boolean => {
+  const f = k as { private_network?: boolean; on_premises?: boolean } | null | undefined;
+  return f?.private_network === true || f?.on_premises === true;
+};
+/** The kinds of this build whose runs go to the workspace's own runner when it chose on premises. */
+export const onPremisesKinds = (): JobKind[] => jobKinds().filter(mayRunOnPremises);
+/**
+ * Whether this build offers on-premises runners at all: the app's profile turns them on (`onprem_runners: true`,
+ * mold_v0-205; off by default), a kind may run on premises (private_network or on_premises), and APP_ONPREM_RUNNERS
+ * does not switch them off.
+ */
+// The features registry (mold_v0-219): the onprem_runners flag, asked for by a kind with private_network or on_premises.
+export const onPremAvailable = () => featureOn("onprem_runners") && (ENV.APP_ONPREM_RUNNERS ?? "").toLowerCase() !== "off" && onPremisesKinds().length > 0;
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ONLINE = () => `last_seen_at > now() - make_interval(secs => ${Math.round(ONPREM.onlineSeconds())})`;
@@ -135,7 +147,7 @@ export async function workspaceRunners(orgId: number): Promise<WorkspaceRunners>
     return {
       available: true, location: s?.location === "on_premises" ? "on_premises" : "hosted",
       runners: rows.map(runnerView),
-      kinds: privateNetworkKinds().map((k) => ({ pack: k.pack, name: k.name, label: (k as { label?: string }).label ?? k.name })),
+      kinds: onPremisesKinds().map((k) => ({ pack: k.pack, name: k.name, label: (k as { label?: string }).label ?? k.name })),
       queued_on_premises: Number(n),
     };
   });
@@ -210,7 +222,7 @@ export async function setRunnerLocation(orgId: number, raw: unknown, by: string 
     await tx.query(
       `INSERT INTO workspace_runner_settings (org_id, location, updated_by, updated_at) VALUES ($1, $2, $3, now())
        ON CONFLICT (org_id) DO UPDATE SET location = excluded.location, updated_by = excluded.updated_by, updated_at = now()`, [orgId, location, by]);
-    const kinds = privateNetworkKinds().map((k) => `${k.pack}/${k.name}`);
+    const kinds = onPremisesKinds().map((k) => `${k.pack}/${k.name}`);
     const from: RunnerLocation = location === "on_premises" ? "hosted" : "on_premises";
     // A sandbox launched for a queued run that has not claimed it yet would claim it in the old place: it is told to stop.
     await tx.query(

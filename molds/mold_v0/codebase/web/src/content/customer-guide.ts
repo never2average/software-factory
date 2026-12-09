@@ -115,19 +115,21 @@ export const PAGE_GROUPS: [string, string[]][] = host ? hostPages(host, { tools:
 
 /**
  * The on-premises runner (mold_v0-036; docs/on-premises-runner.md for the whole of it): a page of its own, in "More",
- * when a kind of the build may need a workspace's private network. Every other build's guide is as it was.
+ * when a kind of the build may need a workspace's private network or declares on_premises (mold_v0-354). Every other build's guide is as it was.
  */
 const ONPREM_PAGE: GuidePage = {
   slug: 'on-premises-runner', title: 'On-premises runner', group: 'More',
-  body: `Some runs need to reach systems inside your own network: hosts that are not on the internet. For those, install a
-small runner inside your network. It connects out to this ${fill('{workspace}')}'s app over HTTPS and asks for work: nothing
+  body: `Runs are hosted: each starts in a sandbox of its own when someone starts it, with nothing to install. Some runs
+need to reach systems inside your own network (hosts that are not on the internet), and you may want others kept inside
+it. For those, install a small runner inside your network. It connects out to this ${fill('{workspace}')}'s app over HTTPS and asks for work: nothing
 connects in to your network, and you open no port.
 
 ## What it does
 
-- It takes only this ${fill('{workspace}')}'s runs, and only the runs that need your network. Every other run stays hosted.
-- Each run gets a sandbox of its own on your machine, locked down as a hosted run is: it reaches the app, the hosts its
-  kind needs, and only the private hosts and networks you allow.
+- It takes only this ${fill('{workspace}')}'s runs, and only the kinds listed in its section on **Settings › Credentials**,
+  once you press **Run them on premises**. Every other run stays hosted.
+- Each run gets a sandbox of its own on your machine, locked down as a hosted run is: it reaches the app and the hosts its
+  kind needs; a run that needs your network also reaches the private hosts and networks you allow, and no others.
 - Its credential is kept on your machine; you can revoke the runner at any time from **Settings › Credentials**, and it stops at once.
 
 ## Install it

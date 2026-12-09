@@ -74,7 +74,7 @@ def requested(flag, docs, settings_on=None, kind=None):
     if by == "email": return any(isinstance(d.get("email"), dict) and ((d["email"].get("sender") or {}).get("allow") is True or d["email"].get("intake")) for d in docs)
     if by == "clocks": return any(a.get("scope") == "workspace" and a.get("clocks") for a in _areas(docs))
     if by == "alerts": return any(a.get("due") for a in _areas(docs)) or bool((settings_on or {}).get("record_clocks"))
-    if by == "private_network": return any(k.get("private_network") is True for k in _kinds(docs))
+    if by == "private_network": return any(k.get("private_network") is True or k.get("on_premises") is True for k in _kinds(docs))   # mold_v0-354: on_premises too
     if by == "developer_surface": return kind == "embedded" or any(d.get("developer_surface") is not None for d in docs)
     if by == "checks": return any(d.get("checks") for d in docs)
     if by == "encrypted": return any(isinstance(f, dict) and f.get("encrypted") is True for a in _areas(docs) for f in a.get("fields") or [])
@@ -178,6 +178,9 @@ def self_test(root):
     prof = {"audit": {"data": True, "platform": False}, "onprem_runners": True}
     ok(words(effective(prof, audit_app_like, root)) == "vault, email, alerts, clocks, audit.data, runners, health", "legacy keys and pack signals give the effective flags")
     ok(words(effective({}, [], root)) == "health", "zero packs and no profile: only health history (no engine)")
+    kept_in = [{"id": "m", "job_kinds": [{"name": "k", "on_premises": True}]}]
+    ok("runners" in words(effective({"onprem_runners": True}, kept_in, root)) and "runners" not in words(effective({"onprem_runners": True}, [{"id": "m", "job_kinds": [{"name": "k"}]}], root)),
+       "a kind that declares on_premises asks for on-premises runners too (mold_v0-354)")
     ok("agent" not in words(effective({}, [], root)) and "agent" in words(effective({"features": {"agent_harness": True}}, [], root)), "the workspace agent: off by default, on when the profile says (mold_v0-243)")
     laid_out = [{"id": "m", "record_areas": [{"name": "builds", "scope": "workspace", "fields": [{"name": "status"}], "detail": {"tabs": [{"label": "Overview", "sections": []}]}}]}]
     copy_only = [{"id": "m", "record_areas": [{"name": "builds", "scope": "workspace", "fields": [{"name": "commit", "copyable": True}]}]}]

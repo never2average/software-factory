@@ -8,7 +8,7 @@ it does (the code: `src/onprem-runner.ts`, `src/onprem-runners.ts`, `src/onprem-
 
 It is an app's choice, **off by default** (mold_v0-205): it exists only where the app's profile says
 `"onprem_runners": true` (profile.json; from the factory, the app's `profile.onprem_runners` or the brief line
-`onprem_runners = true`) and some job kind declares `private_network: true`. Off, with no such kind, or with
+`onprem_runners = true`) and some job kind declares `private_network: true` or `on_premises: true`. Off, with no such kind, or with
 `APP_ONPREM_RUNNERS=off`, nothing of it is mounted (its routes answer not found, so no runner can enrol), no page, tab
 or guide for it shows, and every run is hosted.
 
@@ -22,8 +22,14 @@ or guide for it shows, and every run is hosted.
   gets its own credential (`orr_...`, stored hashed by the app, kept on the customer's machine in
   `/var/lib/app-runner/credential.json`, 0600). That credential is bound to the runner's row and so to its one
   workspace: the app hands it that workspace's runs and nothing else.
-- **Routing.** On **Credentials** an owner chooses where the workspace's runs that need its private network go:
-  **hosted** (the default) or **on premises**, which needs one of its runners enrolled and online. A run of such a kind
+- **Kinds that may run on premises.** A kind declares `private_network: true` when its runs may need the customer's
+  private network, or `on_premises: true` (mold_v0-354) when they need nothing of it but a customer may want them kept
+  inside its own network (an audit of its code, say). Both are routed the same way; only `private_network` gets the
+  customer's allow list (below).
+- **Routing.** Every run is hosted by default: it starts by itself in a sandbox of its own from the app's sandbox
+  provider when someone starts it, with nothing installed by the customer. On **Credentials** an owner chooses where
+  the workspace's runs of the kinds above go: **hosted** (the default) or **on premises**, which needs one of its runners
+  enrolled and online. A run of such a kind
   is routed when it is queued (`runs.runner_location`); switching moves the workspace's queued runs. A run routed on
   premises is never carried out hosted (it waits, with a `waiting` event, while no runner is online), and a hosted run is
   never given to a runner. Every other kind always runs hosted.
@@ -33,7 +39,7 @@ or guide for it shows, and every run is hosted.
   run with a token bound to that run and that sandbox, locks the run's own user down (firewall and egress proxy, the
   start-up probe), carries it out and streams its events and results back.
 - **The customer's allow list.** The runner's owner lists what runs may reach on their network in `APP_RUNNER_ALLOW`.
-  Only runs of kinds with `private_network` get it, added to the run's usual allowlist (the gateway and the kind's own
+  Only runs of kinds with `private_network` get it (an `on_premises` kind's runs do not), added to the run's usual allowlist (the gateway and the kind's own
   hosts). The app never sends one: it is read from the runner's own environment.
 - **Health.** The runner reports its version, host name, capacity, isolation and allow list at every poll; the console
   shows **Online** (polled within 90 seconds, `APP_RUNNER_ONLINE_SECONDS`), when it was last seen and how many runs it is

@@ -381,10 +381,10 @@ def schema_v0(root):
         elif k == "onprem_runners":
             profile_props[k] = {"type": "boolean", "default": False, "title": "On-premises runners (mold_v0-205)",
                                 **D("true: the app's workspaces may install an on-premises runner inside their own network for the kinds that need it "
-                                    "(a pack's job kind with private_network: true); false (the default): no runner routes, pages, tabs or enrolment, and every run is hosted.",
+                                    "(a pack's job kind with private_network: true, or on_premises: true, mold_v0-354); false (the default): no runner routes, pages, tabs or enrolment, and every run is hosted.",
                                     "**On-premises runners**, off unless `true` (mold_v0-205, the shell's `src/onprem-runners.ts`).\n\n"
                                     "- `true`: a workspace's owners add a runner on **Credentials** and install it inside their network; the runs of a kind "
-                                    "with `private_network: true` then go to it when the workspace chooses so.\n"
+                                    "with `private_network: true` (or `on_premises: true`, mold_v0-354) then go to it when the workspace chooses so; every other run, and every run by default, is hosted.\n"
                                     "- `false` or absent: `/api/runners` and `/api/runner` answer not found, no console page, admin tab or guide page for runners "
                                     "appears, enrolment is refused and every run is hosted.\n\nBrief line: `onprem_runners = true` in `## Profile`.")}
         elif k == "run_sandbox":
