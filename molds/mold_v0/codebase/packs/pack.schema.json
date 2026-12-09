@@ -8264,6 +8264,10 @@
                 "default": false,
                 "type": "boolean"
               },
+              "on_premises": {
+                "default": false,
+                "type": "boolean"
+              },
               "approval": {
                 "type": "object",
                 "properties": {
@@ -8869,6 +8873,10 @@
                 }
               },
               "private_network": {
+                "default": false,
+                "type": "boolean"
+              },
+              "on_premises": {
                 "default": false,
                 "type": "boolean"
               },

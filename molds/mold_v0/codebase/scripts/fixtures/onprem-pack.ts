@@ -7,6 +7,8 @@ export const ONPREM_KINDS = [
   { name: "probe", label: "Private probe", runner: "workspace-harness", entry: "ok.mjs", lease_seconds: 15, private_network: true, egress: ["api.allowed.example"] },
   { name: "probe_slow", runner: "workspace-harness", entry: "slow.mjs", lease_seconds: 15, max_attempts: 2, private_network: true },
   { name: "plain", runner: "workspace-harness", entry: "ok.mjs", lease_seconds: 15 },
+  // mold_v0-354: needs nothing of the private network, but the workspace may keep its runs inside its own network.
+  { name: "in_house", label: "Kept in house", runner: "workspace-harness", entry: "ok.mjs", lease_seconds: 15, on_premises: true },
 ];
 
 export function onpremFixturePack() {

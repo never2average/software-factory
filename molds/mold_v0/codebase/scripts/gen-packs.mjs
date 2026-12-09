@@ -1365,7 +1365,7 @@ for (const [id, json, file] of entries) {
       // Its declarative checks' names (mold_v0-224: a client session's checks:<name> names one).
       checks: (def.checks ?? []).map((c) => String(c?.name)),
       kinds: [...(def.jobKinds ?? []), ...(def.agentJobKinds ?? [])].map((k) => ({ name: k.name, label: k.label ?? null, runner: k.runner, entry: k.entry ?? null, validator: k.validator ?? null, tools: k.agent?.tools ?? [],
-        private_network: k.private_network === true })),
+        private_network: k.private_network === true, on_premises: k.private_network === true || k.on_premises === true })),
       // The customer guide (mold_v0-106): the pack's own pages (pack.json guide, checked: src/pack-guide.ts) and what the
       // console's generated pages say of it, in its declared words.
       // A host pack's is the whole guide (mold_v0-139): no generated page beside it, so no title is reserved.
@@ -1642,7 +1642,7 @@ const FEATURE_SETTING = {}, FEATURE_REQUESTED = {}, FEATURE_ON = {};
     email: () => jsons.some((j) => !!j.email && (j.email.sender?.allow === true || !!j.email.intake)),
     clocks: () => areas.some((a) => a.scope === "workspace" && (a.clocks ?? []).length > 0),
     alerts: () => areas.some((a) => !!a.due) || (FEATURE_SETTING.record_clocks && asks.clocks()),
-    private_network: () => kinds.some((k) => k.private_network === true),
+    private_network: () => kinds.some((k) => k.private_network === true || k.on_premises === true),
     developer_surface: () => jsons.some((j) => j.developer_surface !== undefined),
     checks: () => jsons.some((j) => (j.checks ?? []).length > 0),
     encrypted: () => areas.some((a) => (a.fields ?? []).some((x) => x.encrypted === true)),
@@ -1716,12 +1716,13 @@ const sessionScheduleCount = packs.reduce((n, p) => n + (defsByPack[p.id]?.sessi
 // due dates and clocks (mold_v0-191) post notices: the scheduled_alerts flag's (mold_v0-219)
 const dueAreaCount = !FEATURE_ON.scheduled_alerts ? 0 : recordAreas.filter((a) => a.due || (FEATURE_ON.record_clocks && a.clocks?.length)).length;
 /**
- * Kinds that may need a workspace's private network (mold_v0-036): Settings › Credentials then shows the on-premises runner.
+ * Kinds that may need a workspace's private network (mold_v0-036), or declare on_premises (mold_v0-354): Settings ›
+ * Credentials then shows the on-premises runner.
  * Counted only where the app's profile turns on-premises runners on (mold_v0-205, profile.json `onprem_runners: true`;
  * off by default): off, no runner section, admin tab, guide page or Credentials entry for them.
  */
 const privateNetworkKindCount = !FEATURE_ON.onprem_runners ? 0
-  : packs.reduce((n, p) => n + (defsByPack[p.id]?.kinds ?? []).filter((k) => k.private_network).length, 0);
+  : packs.reduce((n, p) => n + (defsByPack[p.id]?.kinds ?? []).filter((k) => k.on_premises).length, 0);
 /**
  * The shell pages this build's customer console hides (mold_v0-130, src/console-pages.ts): the packs' pack.json `console`
  * and the app's profile.json `console`, joined. Each leaves the /app sidebar (below, the tabs, nav-config.ts) and redirects

@@ -797,7 +797,13 @@ migrations since mold_v0-049 ("Host packs": its schema). The factory side is bui
 - **On-premises runners** (mold_v0-036, built; `src/onprem-runners.ts`, `src/onprem-runner-routes.ts`, the runner
   `src/onprem-runner.ts`, `sql/migrations/0027_on_premises_runners.sql`; customer and operator guide
   `codebase/docs/on-premises-runner.md`). A kind declares `private_network: true` when its runs may need a workspace's own
-  private network (an audit's runtime probes of systems that are not on the internet). A workspace's owners add a runner
+  private network (an audit's runtime probes of systems that are not on the internet). **`on_premises: true`**
+  (mold_v0-354) marks a kind that needs nothing of the private network but whose runs a workspace may keep inside its own
+  network (an audit of its code): it is routed exactly as a `private_network` kind (`src/onprem-runners.ts`
+  `mayRunOnPremises`, `onPremisesKinds`; `src/runs.ts` startRun), listed with them on the runners section, the guide and
+  the data map, and asks for the `onprem_runners` flag the same way, but never gets the runner's private allow list (its
+  egress is the kind's own, as hosted). Off by default; `npm run test:onprem-runners` covers it (a fixture kind with it
+  and no private network: hosted by default, on premises when chosen, no allow list). A workspace's owners add a runner
   on **Credentials** (a one-time enrollment token, sha256 stored, 24 hours) and install it inside their network with one
   command (the app's own image; `deploy/runner.Dockerfile`). It connects **out only**: it enrolls once (its own
   credential, sha256 stored, bound to that workspace) and long-polls `POST /api/runner/poll`, reporting its version, host,
@@ -3002,7 +3008,7 @@ pack declared it, off for the opt-in profile toggles. The legacy keys (`audit.da
 | `audit.data` | off | always | the data trail (Billing's Access log, `/api/audit/data`, `read_audit_trail`) |
 | `audit.platform` | off | always | the platform trail (`/admin/access-log`, `/api/audit/platform`, `read_platform_trail`) |
 | `audit.sign` | off | always; needs `audit.data` or `audit.platform` (refused alone) | checkpoints, `/api/ledger`, `/.well-known/ledger-keys.json`, `verify_audit_trail`; Settings › Signing |
-| `onprem_runners` | off | a kind with `private_network: true` | `/api/runners`, `/api/runner`, the runners section, staff's Runners tab |
+| `onprem_runners` | off | a kind with `private_network: true` or `on_premises: true` (mold_v0-354) | `/api/runners`, `/api/runner`, the runners section, staff's Runners tab |
 | `developer_surface` | on | a pack's `developer_surface` (the spec's `kind: embedded`) | `/v1`, `/openapi.json`, the outbox and webhook jobs; Settings › API keys, Allowed origins, Webhooks, Integrations; Health's Webhook Delivery |
 | `declarative_checks` | on | a pack's `checks` | `/api/checks`, `/v1/checks`, `check_<name>` |
 | `encrypted_fields` | on | an `encrypted: true` field | reveal routes and tools, the migration job. Refused off while a field is encrypted (never stored in the clear) |

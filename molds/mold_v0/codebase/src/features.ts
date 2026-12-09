@@ -29,7 +29,7 @@ export type { FeatureId, FeatureSettings, FeatureSpec } from "./feature-flags.js
 
 type Def = ReturnType<typeof packs>[number]["definition"];
 const areasOf = (d: Def) => (d.recordAreas ?? []) as { scope?: string; due?: unknown; clocks?: unknown[]; detail?: unknown; key_from_title?: boolean; list_columns?: unknown[]; on_save?: unknown[]; fields?: { encrypted?: boolean; type?: string; preview?: string; copyable?: boolean; where?: unknown; display?: string }[] }[];
-const kindsOf = (d: Def) => [...(d.jobKinds ?? []), ...(d.agentJobKinds ?? [])] as { private_network?: boolean; input_from_record?: unknown }[];
+const kindsOf = (d: Def) => [...(d.jobKinds ?? []), ...(d.agentJobKinds ?? [])] as { private_network?: boolean; on_premises?: boolean; input_from_record?: unknown }[];
 const tabsOf = (d: Def) => (d.tabs ?? []) as { kind?: string; include?: string[]; columns?: unknown[]; sparklines?: unknown[]; rail?: string[] }[];
 
 /**
@@ -62,7 +62,8 @@ export function featureRequested(id: FeatureId): boolean {
     case "email": return defs().some((d) => { const e = d.email as { sender?: { allow?: boolean }; intake?: unknown } | undefined; return !!e && (e.sender?.allow === true || !!e.intake); });
     case "clocks": return defs().some((d) => areasOf(d).some((a) => a.scope === "workspace" && (a.clocks?.length ?? 0) > 0));
     case "alerts": return defs().some((d) => areasOf(d).some((a) => !!a.due)) || featureOn("record_clocks");
-    case "private_network": return defs().some((d) => kindsOf(d).some((k) => k.private_network === true));
+    // mold_v0-354: a kind that declares on_premises asks for the runners too.
+    case "private_network": return defs().some((d) => kindsOf(d).some((k) => k.private_network === true || k.on_premises === true));
     case "developer_surface": return packConfigs().some((c) => !!c.developer_surface);
     case "checks": return defs().some((d) => (d.checks ?? []).length > 0);
     case "encrypted": return defs().some((d) => areasOf(d).some((a) => (a.fields ?? []).some((f) => f.encrypted === true)));

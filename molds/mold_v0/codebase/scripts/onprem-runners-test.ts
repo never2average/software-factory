@@ -9,7 +9,8 @@
 //     the runner's own credential stored hashed.
 //  3. Routing: hosted by default (a runner gets nothing); on premises needs a runner online; a run of a private-network
 //     kind goes to the workspace's runner, any other kind stays hosted; the hosted scaler's demand and the fleet token
-//     never see it; a hosted sandbox cannot claim it.
+//     never see it; a hosted sandbox cannot claim it. A kind that declares on_premises (mold_v0-354, no private network)
+//     is routed the same way, without the private allow list; a build whose only such kind declares it offers runners.
 //  4. Isolation: another workspace's runner is never handed it, nor changes its rows by naming them; the run token a
 //     runner gets is bound to that run and sandbox, as a hosted one.
 //  5. The outbound protocol with an in-process fake runner: assign, claim, complete, remove; kinds its image lacks wait.
@@ -134,6 +135,24 @@ try {
   }
   setOnPremRunnersForTest(true);
   assert.equal(onprem.onPremAvailable(), true);
+  // ---------- 1b. mold_v0-354: a kind that declares on_premises (and no private network) asks for runners too ----------
+  {
+    const kept = definePack({ id: "fixture_kept", jobKinds: [{ name: "kept", runner: "workspace-harness", entry: "ok.mjs", on_premises: true }, { name: "plain", runner: "workspace-harness", entry: "ok.mjs" }] as never });
+    setPacksForTest([{ manifest: { id: "fixture_kept", name: "Kept", version: "1", entry: "index.ts", migrations: null, words: {}, dir: RUNS_DIR }, definition: kept }]);
+    assert.equal(onprem.onPremAvailable(), true, "an on_premises kind alone offers on-premises runners");
+    assert.deepEqual(onprem.onPremisesKinds().map((k) => k.name), ["kept"], "only that kind may run on premises");
+    assert.deepEqual(onprem.privateNetworkKinds().map((k) => k.name), [], "and it does not need the private network");
+    assert.ok(routes.onPremAppRouter().stack.length > 0, "/api/runners is mounted");
+    assert.equal(onprem.mayRunOnPremises({ on_premises: true }), true);
+    assert.equal(onprem.mayRunOnPremises({ private_network: true }), true);
+    assert.equal(onprem.mayRunOnPremises({}), false);
+    const none = definePack({ id: "fixture_hosted", jobKinds: [{ name: "plain", runner: "workspace-harness", entry: "ok.mjs", on_premises: false }] as never });
+    setPacksForTest([{ manifest: { id: "fixture_hosted", name: "Hosted", version: "1", entry: "index.ts", migrations: null, words: {}, dir: RUNS_DIR }, definition: none }]);
+    assert.equal(onprem.onPremAvailable(), false, "on_premises: false asks for nothing");
+    setPacksForTest([onpremFixturePack()] as never);
+    assert.equal(onprem.onPremAvailable(), true);
+    console.log("✓ on_premises kinds (mold_v0-354): they alone offer runners; false or absent asks for nothing");
+  }
   await rec.putPlatform(null, "run_sources", "s1", { title: "Keep logs", data: { body: "a year" } });
   await rec.putPlatform(null, "run_checks", "c1", { title: "Retention", data: { summary: "logs kept" } });
   await withTenant(A.orgId, () => rec.workspaceRecords("fixture_onprem", A.orgId).put("run_apps", "app-a", { title: "A's app", data: { url: "https://a.example" } }));
@@ -173,7 +192,7 @@ try {
     assert.equal(g.status, 200, JSON.stringify(g.body));
     assert.equal(g.body.location, "hosted", "hosted by default");
     assert.deepEqual(g.body.runners, []);
-    assert.deepEqual(g.body.kinds.map((k: any) => k.name), ["probe", "probe_slow"], "the kinds it applies to");
+    assert.deepEqual(g.body.kinds.map((k: any) => k.name), ["probe", "probe_slow", "in_house"], "the kinds it applies to (private network, and on_premises: mold_v0-354)");
     assert.equal(g.body.can_manage, false);
     assert.equal((await api("POST", "/api/runners", memberA, { name: "dc1" })).status, 403, "a member cannot add a runner");
     assert.equal((await srv.req("POST", "/api/runners", { cookie: `__session=${ownerA}` }, { name: "dc1" })).status, 403, "the cookie needs the CSRF header");
@@ -220,8 +239,10 @@ try {
   const fa = runner(credA), fb = runner(credB);
   {
     // Hosted by default: a private-network run stays hosted and no runner is handed it.
-    const hostedProbe = await start(ca, "probe", { asset: "app-a" });
+    const hostedProbe = await start(ca, "probe", { asset: "app-a" }), hostedKept = await start(ca, "in_house", { asset: "app-a" });
     assert.equal((await runRow(hostedProbe)).runner_location, "hosted");
+    assert.equal((await runRow(hostedKept)).runner_location, "hosted", "an on_premises kind is hosted by default too");
+    await db.query("UPDATE runs SET status = 'cancelled', ended_at = now() WHERE id = $1 AND status = 'queued'", [hostedKept]);
     const p0 = await fa.poll();
     assert.equal(p0.status, 200, JSON.stringify(p0.body));
     assert.deepEqual(p0.body.assign, [], "hosted runs are never handed to a runner");
@@ -234,6 +255,15 @@ try {
     const probe = await start(ca, "probe", { asset: "app-a" }), plain = await start(ca, "plain", { asset: "app-a" });
     assert.equal((await runRow(probe)).runner_location, "on_premises", "a private-network kind goes on premises");
     assert.equal((await runRow(plain)).runner_location, "hosted", "any other kind stays hosted");
+    // mold_v0-354: an on_premises kind goes there too, and its run never gets the runner's private allow list (the
+    // sandbox's runner adds it only for a spec with private_network: src/run-sandbox-runner.ts).
+    const kept = await start(ca, "in_house", { asset: "app-a" });
+    assert.equal((await runRow(kept)).runner_location, "on_premises", "an on_premises kind goes on premises");
+    const [keptSpec] = await db.query<{ spec: any }>("SELECT spec FROM runs WHERE id = $1", [kept]);
+    assert.equal(keptSpec!.spec.private_network, false, "its spec asks for no private allow list");
+    assert.equal(keptSpec!.spec.on_premises, true);
+    assert.ok(!(await claimableRuns()).some((r) => r.id === kept), "not in the hosted scaler's runs");
+    await db.query("UPDATE runs SET status = 'cancelled', ended_at = now() WHERE id = $1", [kept]);
     assert.ok(!(await events(probe)).some((e) => e.type === "waiting"), "a runner is online: no waiting note");
     // The hosted side never sees it: the scaler's demand, its claimable runs, the fleet token's claim.
     assert.ok(!(await claimableRuns()).some((r) => r.id === probe), "not in the hosted scaler's runs");
@@ -308,7 +338,7 @@ try {
     // The fake runner goes; the real one comes next.
     assert.equal((await api("DELETE", `/api/runners/${runnerA}`, ownerA)).status, 200);
     assert.equal((await fa.poll()).body.revoked, true, "a revoked runner is told so");
-    console.log("✓ routing: hosted by default; on premises needs a runner online; private-network kinds go to the workspace's runner, others stay hosted; the hosted scaler, the fleet token and hosted sandboxes never take them");
+    console.log("✓ routing: hosted by default; on premises needs a runner online; private-network and on_premises kinds go to the workspace's runner (on_premises without the allow list), others stay hosted; the hosted scaler, the fleet token and hosted sandboxes never take them");
     console.log("✓ isolation and protocol: another workspace's runner gets nothing and changes nothing; a kind the image lacks waits; a run token bound to its run and sandbox; claim, complete, remove; failed starts give up after 3");
   }
 

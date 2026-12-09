@@ -89,9 +89,9 @@
       "default": false,
       "legacy": "onprem_runners",
       "requested_by": "private_network",
-      "requested_words": "a job kind declares private_network: true",
+      "requested_words": "a job kind declares private_network: true or on_premises: true",
       "since": "mold_v0-205",
-      "about": "A workspace installs a runner inside its own network for the kinds that need it: /api/runners, /api/runner, the runners section of Credentials, staff's Runners tab.",
+      "about": "A workspace installs a runner inside its own network for the kinds that need it or may run there (on_premises, mold_v0-354): /api/runners, /api/runner, the runners section of Credentials, staff's Runners tab.",
       "off": "No runner route, page, tab or enrolment; every run is hosted."
     },
     {

@@ -39,7 +39,7 @@ import { APPROVAL_ID, approvalStale, approvedPreview, takeApproval } from "./run
 import { priceForStart } from "./run-charges.js";
 import { ENV } from "./env-names.js";
 import { auditAs, auditData } from "./audit-trail.js";
-import { noteOnPremisesStart, onPremAvailable, runLocationFor } from "./onprem-runners.js";
+import { mayRunOnPremises, noteOnPremisesStart, onPremAvailable, runLocationFor } from "./onprem-runners.js";
 import { AGENT_PACK, builtInKinds } from "./agent-harness-config.js";
 
 /** A job kind: a program of the pack's own (jobKinds) or an agent repository at a pin (agentJobKinds, mold_v0-061). */
@@ -190,8 +190,9 @@ export async function startRun(orgId: number, pack: string, kind: string, input:
     // The approval is taken in this transaction (used once): a refusal below undoes it with the run.
     const approval = gated ? await takeApproval(tx, { id: input.approval, orgId, pack, kind, runId: id, scope, targets }) : null;
     // mold_v0-036: a run that may need the workspace's private network goes to its own on-premises runner when the
-    // workspace chose that (src/onprem-runners.ts); every other run, and every run of a build without such a kind, is hosted.
-    location = k.private_network ? await runLocationFor(tx, orgId) : "hosted";
+    // workspace chose that (src/onprem-runners.ts); so does a kind that declares on_premises (mold_v0-354); every other
+    // run, and every run of a build without such a kind, is hosted.
+    location = mayRunOnPremises(k) ? await runLocationFor(tx, orgId) : "hosted";
     // mold_v0-254: a run started on a record (a record page's action, onRecord above) carries it.
     const rows = await tx.query<RunRow>(
       `INSERT INTO runs (id, org_id, pack, kind, scope, targets, spec, max_attempts, token_lifetime_seconds, lease_seconds, budget_usd, egress, requested_by, price, approval_id, runner_location, harness_session_id${record ? ", record_area, record_key" : ""})

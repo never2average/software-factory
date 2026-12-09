@@ -684,6 +684,14 @@ const jobKindBase = {
    */
   private_network: z.boolean().default(false),
   /**
+   * The run may be carried out on the workspace's own on-premises runner (mold_v0-354; src/onprem-runners.ts): exactly
+   * as a private_network kind is routed (hosted by default; on one of the workspace's own runners only when the
+   * workspace chose on premises, which needs one of its runners online), but without the runner's private allow list:
+   * its egress stays the kind's own. For a kind that needs nothing of the private network but whose runs a workspace
+   * may want kept inside its own network. private_network implies it. Off by default.
+   */
+  on_premises: z.boolean().default(false),
+  /**
    * An approval gate (mold_v0-079): a run of this kind (a write) starts only with an approval of a run of its `preview`
    * kind (a dry run of the same pack) that succeeded, for the same scope and targets, given by the workspace's `owner`
    * (default) or the platform's `operator` for exactly that run's output (its sha256), within `expires_minutes`
