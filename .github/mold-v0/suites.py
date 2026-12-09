@@ -74,6 +74,7 @@ SECONDS = {
     "test:build-rehearsal": 70,
     "test:checks": 14,
     "test:clerk-azp": 1,
+    "test:cloudflare-account": 8,
     "test:client-skill": 12,
     "test:company-email": 8,
     "test:connect-page": 7,

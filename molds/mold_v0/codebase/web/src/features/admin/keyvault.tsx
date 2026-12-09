@@ -25,7 +25,11 @@ import { AdminOAuthProviders } from './oauth-providers';
 
 // ---------- key vault ----------
 
-interface Provider { slug: string; mode: 'gateway' | 'direct'; backend: string; enabled: boolean; keys: number; enabled_keys: number; last_used_at: string | null; env_set?: string[]; in_use?: StoreSource }
+interface Provider {
+  slug: string; mode: 'gateway' | 'direct'; backend: string; enabled: boolean; keys: number; enabled_keys: number; last_used_at: string | null; env_set?: string[]; in_use?: StoreSource;
+  /** Cloudflare only (mold_v0-355): the account id saved beside its key (not a secret), and whether the server's environment has one. */
+  account_id?: string | null; account_env?: boolean;
+}
 /** What the object store uses now (src/storage.ts): the environment's R2_*, the vault's entry, APP_STORAGE_DIR, or none. */
 type StoreSource = 'env' | 'vault' | 'dir' | 'none';
 /** Display names for the vault's provider ids (and TYPE below: src/vault-providers.ts keeps the server's copy for operator:vault-status). */
@@ -61,6 +65,11 @@ const ABOUT: Record<string, string> = {
   freestyle: "The Freestyle API key the autoscaler creates, watches and deletes each run's VM with (freestyle.sh dashboard, API keys); never given to a run or a session"
 };
 const OBJECT_STORAGE = 'object_storage';
+/** Workers AI needs the account's id as well as a key (mold_v0-355: src/cloudflare-account.ts). */
+const CLOUDFLARE = 'cloudflare';
+const ACCOUNT_ID_WHERE = 'Cloudflare dashboard › Account home › Account ID';
+/** The same check the server makes: 32 hexadecimal characters; '' when fine. */
+const accountProblem = (v: string) => (/^[0-9a-f]{32}$/i.test(v.trim()) ? '' : '32 letters and digits (0-9, a-f)');
 const GITHUB_APP = 'github_app';
 const typeOf = (slug: string) => TYPE[slug] ?? 'Other';
 /** Server-only keys (email) are used by the API itself; never by orchestrators or agents. */
@@ -77,6 +86,7 @@ export function AdminKeyVault() {
   const [del, setDel] = useState<Credential | null>(null);
   const [importing, setImporting] = useState(false);
   const [storing, setStoring] = useState(false);
+  const [account, setAccount] = useState(false);
   const store = useStoreTest();
   const keyOn = useAdminAction((v: { id: number; enabled: boolean }) => post(`/compute/keys/${v.id}/enabled`, { enabled: v.enabled }), { success: 'Key updated' });
   const remove = useAdminAction((id: number) => adminApi('DELETE', `/compute/keys/${id}`), { success: 'Key deleted' });
@@ -104,6 +114,7 @@ export function AdminKeyVault() {
       return (
         <span className='flex flex-col gap-1'>
           {!mine.length && <span className='text-amber-700 dark:text-amber-400'>no key</span>}
+          {p.slug === CLOUDFLARE && <CloudflareAccountLine p={p} onEdit={() => setAccount(true)} />}
           {mine.map((c) => (
             // One line per key, cut short to the column's width; the full text is on hover.
             <span key={c.id} className={cn('block truncate', !c.enabled && 'text-muted-foreground line-through')}
@@ -143,7 +154,9 @@ export function AdminKeyVault() {
           { label: 'Uses', value: rows.reduce((n, p) => n + keysOf(p).reduce((t, c) => t + c.uses, 0), 0).toLocaleString(), said: 'uses of these keys' },
         ]} />}
         // mold_v0-289: every provider's row opens its keys in the side panel; the GitHub App its own setup.
-        detail={(p) => (p.slug === GITHUB_APP ? (github ? <GithubAppPanel data={github} /> : null) : <ProviderKeys keys={keysOf(p)} />)} detailTitle={(p) => nameOf(p.slug)} panelKind='editor'
+        detail={(p) => (p.slug === GITHUB_APP ? (github ? <GithubAppPanel data={github} /> : null)
+          : p.slug === CLOUDFLARE ? <div className='grid gap-4'><CloudflareAccountLine p={p} onEdit={() => setAccount(true)} /><ProviderKeys keys={keysOf(p)} /></div>
+          : <ProviderKeys keys={keysOf(p)} />)} detailTitle={(p) => nameOf(p.slug)} panelKind='editor'
         // mold_v0-293: the GitHub App panel's ⋯ menu opens every workspace's installation in a modal (live count in the label).
         panelActions={(p) => (p.slug === GITHUB_APP && github ? [{ label: `Installations (${liveInstallations(github)})`, icon: <Icons.github />, onSelect: () => setInstalls(true) }] : [])}
         actions={(p) => p.slug === GITHUB_APP ? [] : [
@@ -151,6 +164,7 @@ export function AdminKeyVault() {
             ? [{ label: keysOf(p).length ? 'Edit…' : 'Set up…', icon: keysOf(p).length ? <Icons.edit /> : <Icons.add />, disabled: data?.unlocked === false, onSelect: () => setStoring(true) },
                ...(keysOf(p).length ? [{ label: 'Test', icon: <Icons.play />, disabled: store.isPending, onSelect: () => store.mutate() }] : [])]
             : [{ label: 'Add a key…', icon: <Icons.add />, disabled: data?.unlocked === false, onSelect: () => setAdding(p.slug) }]),
+          ...(p.slug === CLOUDFLARE ? [{ label: p.account_id ? 'Edit Account ID…' : 'Add Account ID…', icon: p.account_id ? <Icons.edit /> : <Icons.add />, onSelect: () => setAccount(true) }] : []),
           ...keysOf(p).flatMap((c, i) => [
             { label: `${c.enabled ? 'Disable' : 'Enable'} ${c.label} (${c.hint})`, icon: c.enabled ? <Icons.eyeOff /> : <Icons.check />, separator: i === 0, onSelect: () => keyOn.mutate({ id: c.id, enabled: !c.enabled }) },
             { label: `Delete ${c.label}…`, icon: <Icons.trash />, destructive: true, onSelect: () => setDel(c) }
@@ -160,6 +174,7 @@ export function AdminKeyVault() {
       {github && <GithubInstallationsDialog data={github} open={installs} onOpenChange={setInstalls} />}
       {importing && <ImportKeys providers={providers} onClose={() => setImporting(false)} />}
       {adding && <AddKey providers={providers} initial={adding} onClose={() => setAdding(null)} onObjectStorage={() => { setAdding(null); setStoring(true); }} declared={data?.pack_credentials} />}
+      {account && <CloudflareAccountForm p={providers.find((p) => p.slug === CLOUDFLARE)} onClose={() => setAccount(false)} />}
       {storing && <ObjectStorageForm onClose={() => setStoring(false)} onSaved={(test) => { setStoring(false); if (test) store.mutate(); }} />}
       <AlertDialog open={!!del} onOpenChange={(o) => !o && setDel(null)}>
         <AlertDialogContent>
@@ -196,20 +211,31 @@ function ProviderKeys({ keys }: { keys: { id: number; label: string; hint: strin
 
 /** A key is posted once and the form is cleared; a failed save asks for it again rather than keeping it on screen. */
 function AddKey({ providers, initial, onClose, onObjectStorage, declared }: { providers: Provider[]; initial: string; onClose: () => void; onObjectStorage: () => void; declared?: PackCredential[] }) {
-  const [f, setF] = useState({ provider: initial, label: '', secret: '' });
+  const [f, setF] = useState({ provider: initial, label: '', secret: '', account: '' });
   const [err, setErr] = useState('');
+  // Cloudflare (mold_v0-355): the Account ID goes with the key; the one saved fills the field.
+  const cf = providers.find((p) => p.slug === CLOUDFLARE);
+  const cloudflare = f.provider === CLOUDFLARE;
+  const account = f.account.trim() || cf?.account_id || '';
+  const needsAccount = cloudflare && !cf?.account_id && !cf?.account_env;
+  const accountIssue = cloudflare && f.account.trim() ? accountProblem(f.account) : '';
   const [file, setFile] = useState<string | null>(null);
   const [pasting, setPasting] = useState(false);
   const [drag, setDrag] = useState(false);
   // A key file read in the browser: the BOM some editors add is dropped so the JSON parses; the text never renders.
   const readFile = (fl: File | undefined) => { if (fl) void fl.text().then((t) => { setFile(fl.name); setErr(''); setF((x) => ({ ...x, secret: t.replace(/^\uFEFF/, '').trim() })); }); };
-  const add = useAdminAction(() => post<{ hint: string; project_id?: string }>('/compute/keys', { provider: f.provider, label: f.label.trim() || undefined, secret: f.secret }),
-    { success: (r) => `Key saved (${r.project_id ? `${r.project_id} · ` : ''}${r.hint})` });
+  const add = useAdminAction(async () => {
+    // The Account ID first (it is checked there too), so a key is never saved without the account it belongs to.
+    if (cloudflare && f.account.trim() && f.account.trim().toLowerCase() !== cf?.account_id) await post('/compute/providers/cloudflare/account', { account_id: f.account.trim() });
+    return post<{ hint: string; project_id?: string }>('/compute/keys', { provider: f.provider, label: f.label.trim() || undefined, secret: f.secret });
+  }, { success: (r) => `Key saved (${r.project_id ? `${r.project_id} · ` : ''}${r.hint})${cloudflare && account ? `, Account ID ${account.toLowerCase()}` : ''}` });
   const vertex = f.provider === 'vertex' || (f.provider === 'anthropic' && f.label.trim() === 'vertex');
   const sa = vertex && f.secret.trim() ? checkServiceAccount(f.secret) : null;
   const submit = (e: React.FormEvent) => {
     e.preventDefault(); setErr('');
     if (sa && 'error' in sa) return setErr(sa.error);
+    if (accountIssue) return setErr(`Account ID: ${accountIssue}`);
+    if (needsAccount && !f.account.trim()) return setErr(`Add the Account ID too: Workers AI needs both (${ACCOUNT_ID_WHERE})`);
     add.mutate(undefined, { onSuccess: onClose, onError: (x) => { setErr(x.message); setF({ ...f, secret: '' }); } });
   };
   return (
@@ -267,10 +293,63 @@ function AddKey({ providers, initial, onClose, onObjectStorage, declared }: { pr
                 </div>
               : <Input id='ak-secret' type='password' autoComplete='new-password' spellCheck={false} required value={f.secret} onChange={(e) => setF({ ...f, secret: e.target.value })} />}
           </FormRow>
+          {cloudflare && (
+            <FormRow id='ak-account' label={<>Account ID {cf?.account_id && <StatusBadge tone='ok'>saved</StatusBadge>}</>}
+              hint={accountIssue || `${ACCOUNT_ID_WHERE}. Not secret; ${cf?.account_id ? 'leave as it is to keep the one saved' : cf?.account_env ? "the server's environment has one; one here is used instead" : 'needed with the key'}.`}>
+              <Input id='ak-account' spellCheck={false} autoComplete='off' maxLength={64} className='font-mono' placeholder={cf?.account_id ?? '32 letters and digits'} value={f.account}
+                aria-invalid={!!accountIssue} onChange={(e) => setF({ ...f, account: e.target.value })} />
+            </FormRow>
+          )}
           {err && <p className='text-destructive text-sm'>{err}</p>}
           <DialogFooter>
             <Button type='button' variant='outline' onClick={onClose}>Cancel</Button>
-            <Gate need='keys'><Button type='submit' disabled={add.isPending || !f.secret.trim() || (!!sa && 'error' in sa)}>Save key</Button></Gate>
+            <Gate need='keys'><Button type='submit' disabled={add.isPending || !f.secret.trim() || (!!sa && 'error' in sa) || !!accountIssue}>Save key</Button></Gate>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** The Cloudflare row's Account ID (mold_v0-355): shown in full (it is not a secret) with Edit, or what is missing. */
+function CloudflareAccountLine({ p, onEdit }: { p: Provider; onEdit: () => void }) {
+  return (
+    <span className='flex min-w-0 flex-wrap items-center gap-1.5' data-cloudflare-account=''>
+      <span className='text-muted-foreground'>Account ID</span>
+      {p.account_id ? <Mono>{p.account_id}</Mono>
+        : p.account_env ? <span className='text-muted-foreground'>from the server&apos;s environment</span>
+        : <span className='text-amber-700 dark:text-amber-400'>not set</span>}
+      <Gate need='keys'><Button size='xs' variant='ghost' onClick={(e) => { e.stopPropagation(); onEdit(); }}>{p.account_id ? <><Icons.edit /> Edit</> : <><Icons.add /> Add</>}</Button></Gate>
+    </span>
+  );
+}
+
+/** Add or change the Cloudflare Account ID on its own (the key stays as it is). */
+function CloudflareAccountForm({ p, onClose }: { p?: Provider; onClose: () => void }) {
+  const [v, setV] = useState(p?.account_id ?? '');
+  const [err, setErr] = useState('');
+  const problem = v.trim() ? accountProblem(v) : '';
+  const save = useAdminAction(() => post<{ account_id: string }>('/compute/providers/cloudflare/account', { account_id: v.trim() }), { success: (r) => `Account ID saved (${r.account_id})` });
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault(); setErr('');
+    if (problem) return setErr(`Account ID: ${problem}`);
+    save.mutate(undefined, { onSuccess: onClose, onError: (x) => setErr(x.message) });
+  };
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className='sm:max-w-md'>
+        <form onSubmit={submit} className='grid min-w-0 gap-4 [&>*]:min-w-0' autoComplete='off'>
+          <DialogHeader>
+            <DialogTitle>{p?.account_id ? 'Edit the Cloudflare Account ID' : 'Add the Cloudflare Account ID'}</DialogTitle>
+            <DialogDescription>Workers AI answers need the account&apos;s ID as well as its key. It is not secret and is shown here once saved.</DialogDescription>
+          </DialogHeader>
+          <FormRow id='cf-account' label='Account ID' hint={problem || `${ACCOUNT_ID_WHERE}.`}>
+            <Input id='cf-account' spellCheck={false} autoComplete='off' maxLength={64} className='font-mono' placeholder='32 letters and digits' value={v} aria-invalid={!!problem} onChange={(e) => setV(e.target.value)} />
+          </FormRow>
+          {err && <p className='text-destructive text-sm'>{err}</p>}
+          <DialogFooter>
+            <Button type='button' variant='outline' onClick={onClose}>Cancel</Button>
+            <Gate need='keys'><Button type='submit' disabled={save.isPending || !v.trim() || !!problem}>{save.isPending ? 'Saving…' : 'Save'}</Button></Gate>
           </DialogFooter>
         </form>
       </DialogContent>

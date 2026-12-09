@@ -1,3 +1,4 @@
+import { cloudflareAccountId, NO_ACCOUNT_ID } from "./cloudflare-account.js";
 import { orchestratorBrain } from "./gateway.js";
 import { getProvider, useCredential, useVertexCredential, VERTEX_LABEL } from "./keyvault.js";
 import { settingText } from "./settings.js";
@@ -60,15 +61,14 @@ const tokens = (v: unknown) => (Number.isFinite(Number(v)) ? Math.max(0, Math.tr
 
 const cloudflareModel = () => settingText("CLOUDFLARE_AI_MODEL"); // global setting (/admin/compute), else env
 
-/** Cloudflare Workers AI (OpenAI-compatible endpoint): the vault's cloudflare key; the account id (not a secret) from
- *  the provider's upstream URL (.../accounts/<id>/ai) or CLOUDFLARE_ACCOUNT_ID. CLOUDFLARE_API_URL points at another
- *  host (the smoke test's mock). */
+/** Cloudflare Workers AI (OpenAI-compatible endpoint): the vault's cloudflare key; the account id (not a secret) is the
+ *  one saved beside that key on Admin › Key vault (the provider's upstream URL, .../accounts/<id>/ai), else
+ *  CLOUDFLARE_ACCOUNT_ID (src/cloudflare-account.ts). CLOUDFLARE_API_URL points at another host (the smoke test's mock). */
 async function cloudflareText(system: string, user: string) {
-  const p = await getProvider("cloudflare");
-  const account = p?.upstream_url?.match(/\/accounts\/([^/]+)/)?.[1] ?? process.env.CLOUDFLARE_ACCOUNT_ID ?? process.env.CF_ACCOUNT_ID;
+  const account = await cloudflareAccountId();
   const token = (await useCredential("cloudflare").catch(() => null))?.secret;
   if (!token) throw new Error("no Cloudflare Workers AI key in the vault");
-  if (!account) throw new Error("no Cloudflare account id (the cloudflare provider's upstream URL, or CLOUDFLARE_ACCOUNT_ID)");
+  if (!account) throw new Error(NO_ACCOUNT_ID);
   const host = (process.env.CLOUDFLARE_API_URL ?? "https://api.cloudflare.com").replace(/\/$/, "");
   const r = await fetch(`${host}/client/v4/accounts/${encodeURIComponent(account)}/ai/v1/chat/completions`, {
     method: "POST", signal: AbortSignal.timeout(120_000), headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
@@ -109,11 +109,10 @@ export async function askModelStream(system: string, user: string, opts: { maxTo
 
 /** Workers AI chat completions with stream: true; a reply that comes back whole (no event stream) is one delta. */
 async function cloudflareStream(system: string, user: string, onDelta: (t: string) => void) {
-  const p = await getProvider("cloudflare");
-  const account = p?.upstream_url?.match(/\/accounts\/([^/]+)/)?.[1] ?? process.env.CLOUDFLARE_ACCOUNT_ID ?? process.env.CF_ACCOUNT_ID;
+  const account = await cloudflareAccountId();
   const token = (await useCredential("cloudflare").catch(() => null))?.secret;
   if (!token) throw new Error("no Cloudflare Workers AI key in the vault");
-  if (!account) throw new Error("no Cloudflare account id (the cloudflare provider's upstream URL, or CLOUDFLARE_ACCOUNT_ID)");
+  if (!account) throw new Error(NO_ACCOUNT_ID);
   const host = (process.env.CLOUDFLARE_API_URL ?? "https://api.cloudflare.com").replace(/\/$/, "");
   const r = await fetch(`${host}/client/v4/accounts/${encodeURIComponent(account)}/ai/v1/chat/completions`, {
     method: "POST", signal: AbortSignal.timeout(120_000), headers: { "content-type": "application/json", authorization: `Bearer ${token}` },

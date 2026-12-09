@@ -1,4 +1,5 @@
 import { AdminError, log } from "./admin.js";
+import { accountFromEnv, accountInUrl, checkAccountId, CLOUDFLARE, upstreamWithAccount } from "./cloudflare-account.js";
 import { getDb } from "./db.js";
 import * as kv from "./keyvault.js";
 import { envStillSet } from "./keyvault-env.js";
@@ -49,7 +50,10 @@ export async function modelKeys() {
       const last = mine.map((c) => c.last_used_at).filter(Boolean).sort((a, b) => +new Date(b) - +new Date(a))[0] ?? null;
       return { slug: p.slug, mode: p.mode, backend: p.backend, enabled: p.enabled, keys: mine.length, enabled_keys: mine.filter((c) => c.enabled).length, last_used_at: last,
                env_set: p.slug === kv.OBJECT_STORAGE_PROVIDER ? storeEnvSet() : envSet[p.slug] ?? [],
-               ...(p.slug === kv.OBJECT_STORAGE_PROVIDER && store ? { in_use: store } : {}) };
+               ...(p.slug === kv.OBJECT_STORAGE_PROVIDER && store ? { in_use: store } : {}),
+               // mold_v0-355: the Cloudflare account (not a secret) shown beside its key; whether the server's environment
+               // has one too (the fallback), never which.
+               ...(p.slug === CLOUDFLARE ? { account_id: accountInUrl(p.upstream_url), account_env: Boolean(accountFromEnv()) } : {}) };
     }),
     credentials,
     // mold_v0-186: the operator credentials the packs declare (labels <pack>.<name>), so the page lists each, set or
@@ -87,6 +91,22 @@ export async function setProviderEnabled(actor: string, slug: string, enabled: u
   if (!(await kv.getProvider(slug))) throw new AdminError(`No provider ${slug}`, 404); // never create one from here
   await kv.upsertProvider({ slug, enabled }).catch((e) => { throw vaultError(e); });
   log(actor, enabled ? "model_provider.enable" : "model_provider.disable", null, { provider: slug });
+}
+
+/**
+ * The Cloudflare Workers AI account id (mold_v0-355), saved beside its key on Admin › Key vault (a platform owner,
+ * need("keys")): checked (32 hexadecimal characters) and kept in the cloudflare provider's upstream_url, where the
+ * inference gateway and src/ask-model.ts read it (src/cloudflare-account.ts). Not a secret: the log names it.
+ */
+export async function setCloudflareAccount(actor: string, accountId: unknown) {
+  let id: string;
+  try { id = checkAccountId(accountId); } catch (e) { throw new AdminError((e as Error).message); }
+  const p = await kv.getProvider(CLOUDFLARE);
+  if (!p) throw new AdminError(`No provider ${CLOUDFLARE}`, 404); // never create one from here
+  const before = accountInUrl(p.upstream_url);
+  await kv.upsertProvider({ slug: CLOUDFLARE, upstream_url: upstreamWithAccount(p.upstream_url, id) }).catch((e) => { throw vaultError(e); });
+  log(actor, "model_provider.cloudflare_account", null, { provider: CLOUDFLARE, account_id: id, before });
+  return { account_id: id };
 }
 
 // ---------- object storage (mold_v0-181) ----------
