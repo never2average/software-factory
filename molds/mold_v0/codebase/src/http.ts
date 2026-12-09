@@ -898,6 +898,8 @@ export function createApp() {
   ob.get("/compute/object-storage", async (_req, res) => void res.json(await platformKeys.objectStorage()));
   ob.post("/compute/object-storage", need("keys"), async (req, res) => void res.json(await platformKeys.saveObjectStorage(adminActor(req, res), req.body ?? {})));
   ob.post("/compute/object-storage/test", need("keys"), async (req, res) => void res.json(await platformKeys.testObjectStorage(adminActor(req, res))));
+  // mold_v0-355: the Cloudflare account id beside its key (not a secret), saved into the provider's upstream URL.
+  ob.post("/compute/providers/cloudflare/account", need("keys"), async (req, res) => void res.json(await platformKeys.setCloudflareAccount(adminActor(req, res), req.body?.account_id)));
   ob.post("/compute/providers/:slug/enabled", need("keys"), async (req, res) => done(res, await platformKeys.setProviderEnabled(adminActor(req, res), slug(req), req.body?.enabled)));
   // The platform's GitHub App and every workspace's installation of it (mold_v0-014), beside the key vault, when a pack
   // declares a credential field that asks for one.

@@ -32,6 +32,13 @@ variables that stay: `APP_VAULT_KEY` (the vault's own master key), infra secrets
 `APP_WORKER_TOKEN`, `CRON_SECRET`, `CLERK_*`, `STRIPE_*`, `NEW_RELIC_*`, `POSTHOG_*`) and non-secret
 config (URLs, model names, limits, `CLOUDFLARE_ACCOUNT_ID`).
 
+**Cloudflare Account ID** (mold_v0-355). Workers AI needs the account's id as well as its key. A platform owner adds it
+on Admin › Key vault, beside the Cloudflare key (Add a key asks for it; the row shows it in full with Edit: it is not a
+secret; Cloudflare dashboard › Account home › Account ID, 32 hexadecimal characters). It is saved into the cloudflare
+provider's `upstream_url` (`https://api.cloudflare.com/client/v4/accounts/<id>/ai`), where the gateway and the
+server's own calls (`src/ask-model.ts`, through `src/cloudflare-account.ts`) read it; `CLOUDFLARE_ACCOUNT_ID` (or
+`CF_ACCOUNT_ID`) is used only when the provider has none.
+
 `mode: gateway`: the sub-agent gets `base_url = {PUBLIC_URL}/gw/<provider>` and `api_key = ogw_…`. The gateway
 accepts the token in any of `x-api-key`, `Authorization: Bearer`, `x-goog-api-key` or `?key=`. It strips it,
 injects the real key, streams the request and response through, and meters usage.

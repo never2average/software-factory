@@ -1381,7 +1381,12 @@ migrations since mold_v0-049 ("Host packs": its schema). The factory side is bui
   sessions per run, capacity, sandbox size), list the Vertex AI region only with the engine or a Vertex key in the vault,
   and name the Cloudflare model for what it does without the engine (the docs answers' first model); every setting
   may still be set (`update_setting`). Key vault and `key_vault_status` (`src/platform-keys.ts` `providerInBuild`) list
-  the shell's providers (Resend, and the docs answers' Cloudflare, Anthropic, Vertex AI and OpenAI), a gateway
+  the shell's providers (Resend, and the docs answers' Cloudflare, Anthropic, Vertex AI and OpenAI; Cloudflare's row also
+  holds its Account ID, mold_v0-355: not a secret, 32 hexadecimal characters, shown in full with Edit and asked for in
+  Add a key, saved by a platform owner (`POST /api/admin/onboarding/compute/providers/cloudflare/account`, audited) into
+  the cloudflare provider's `upstream_url` (`https://api.cloudflare.com/client/v4/accounts/<id>/ai`), which the
+  inference gateway and `src/ask-model.ts` read through `src/cloudflare-account.ts`, `CLOUDFLARE_ACCOUNT_ID` the
+  fallback; without either an answer fails saying to add it next to the Cloudflare key in Admin › Key vault), a gateway
   provider a pack's job kind names, "Staff-held run credentials" (`pack_credentials`) and "OAuth app clients" only when
   a pack declares operator credentials or OAuth providers, boat with the engine or when the packs' runs may get their
   sandbox there (`src/run-sandboxes.ts` `boatForRuns`: job kinds and `APP_RUN_SANDBOX` auto, the default and on Vercel
