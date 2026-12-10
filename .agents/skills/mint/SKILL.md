@@ -17,8 +17,19 @@ python3 .claude/scripts/mint.py list                                        # ev
 
 Before the first app on a machine, the mold's codebase must be there: if `molds/<mold_id>/codebase` is missing, fetch it first (the `mold` skill, `python3 .claude/scripts/mold.py fetch <mold_id>`).
 
-Stations, in order: brief, state, packs, brand, keys, deploy, workspaces, tests, package, address. `run` is safe to
+Stations, in order: brief, state, packs, brand, keys, deploy, workspaces, tests, ai, package, address. `run` is safe to
 repeat at any time. Never drive the underlying scripts one by one unless a station failed and you are fixing it.
+
+**The ai station is the AI readiness check (mold_v0-356; a mold_v0 app, "not needed" for mold_v1).** An app can deploy
+healthy and still answer every question with "AI summary unavailable" (a model key answering 429, a Cloudflare key
+without its Account ID, no Freestyle key for its cloud runs). Every deploy that stands ends by asking the live app
+(`provision.py <app_id> --check-ai`, read-only, safe without asking): per model provider in its Key vault (Anthropic,
+Cloudflare Workers AI, OpenAI, Vertex AI) key present, what it needs beside the key, and a tiny live call; the runs'
+sandbox provider; and whether each AI feature on (Ask AI, the workspace agent, cloud runs, the acceptance judge) has a
+provider that answers. A failure is printed prominently, recorded in `infrastructure.json` `ai_readiness`, and ends the
+deploy as needs_human; the deploy is never rolled back. The station is done only when the last check after the last
+deploy passed, so mint is never "finished" while an AI feature on does not work, and a product cannot reach `released`
+either (`factory.py close` says "stage released waits on the AI readiness check").
 
 **The workspaces station creates the application's first workspace.** Right after the first deploy, `run` writes the
 application's own workspace (`application.json` `workspace.org`) into the app, with the operator
@@ -98,6 +109,12 @@ web address, one paste per code block, what is hidden). What each station needs:
     workspace, or have them invited), then ask again. Never tell the operator to wait for a code after this.
   - "a six-digit code is on its way": the address was seen to be a member; tell them to look for it.
   - "a code was requested … could not be checked": say exactly that, that it arrives only if the address is a member.
+- **ai** — the check names what only the operator can fix, quickest first, and `needs` carries the first one click by
+  click: a key or the Cloudflare Account ID added in the app's own Admin › Key vault (`<console>/admin/keys`), or
+  credit / limits at the provider's billing page. Give them that one thing, as written; never ask for a key or any value
+  in the chat (it goes from their browser into the Key vault). When they say it is done, run
+  `provision.py <app_id> --check-ai` again (it only reads); the next fix, if any, comes after. Exit 1 instead of 3 (a
+  timeout, a provider's 5xx, an older build) is not theirs: run it again in a few minutes, or redeploy an older build.
 - **package** — the operator runs `npm login` on this machine once (it prints a link). Never publish without them.
 - **address** — `domain.py <app_id> attach <domain>` prints the one DNS record for the domain's owner.
 

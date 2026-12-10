@@ -57,6 +57,19 @@ const meter = (provider: string, model: string, raw: { input: number; output: nu
   recordModelUsage(provider, model, "orchestrator", { requests: 1, errors: error ? 1 : 0, input: raw.input, cached: 0, output: raw.output })
     .catch((e) => console.error("model usage record failed:", (e as Error).message));
 
+/**
+ * A provider that answered with an HTTP error (mold_v0-356): the message is as before ("Anthropic answered 429"); the
+ * status and a short piece of the provider's own error text ride along so the AI readiness check (src/ai-readiness.ts)
+ * can say what went wrong in plain words. The text is only matched against, never shown or logged.
+ */
+export class ModelHttpError extends Error {
+  constructor(message: string, readonly provider: string, readonly status: number, readonly detail: string) { super(message); }
+}
+const httpError = async (provider: string, name: string, r: Response) =>
+  new ModelHttpError(`${name} answered ${r.status}`, provider, r.status, (await r.text().catch(() => "")).slice(0, 400));
+/** How long and how much one call may take: the defaults below, or a readiness probe's few tokens and short wait. */
+interface Limits { maxTokens?: number; timeoutMs?: number }
+
 const tokens = (v: unknown) => (Number.isFinite(Number(v)) ? Math.max(0, Math.trunc(Number(v))) : 0);
 
 const cloudflareModel = () => settingText("CLOUDFLARE_AI_MODEL"); // global setting (/admin/compute), else env
@@ -64,17 +77,17 @@ const cloudflareModel = () => settingText("CLOUDFLARE_AI_MODEL"); // global sett
 /** Cloudflare Workers AI (OpenAI-compatible endpoint): the vault's cloudflare key; the account id (not a secret) is the
  *  one saved beside that key on Admin › Key vault (the provider's upstream URL, .../accounts/<id>/ai), else
  *  CLOUDFLARE_ACCOUNT_ID (src/cloudflare-account.ts). CLOUDFLARE_API_URL points at another host (the smoke test's mock). */
-async function cloudflareText(system: string, user: string) {
+async function cloudflareText(system: string, user: string, lim: Limits = {}) {
   const account = await cloudflareAccountId();
   const token = (await useCredential("cloudflare").catch(() => null))?.secret;
   if (!token) throw new Error("no Cloudflare Workers AI key in the vault");
   if (!account) throw new Error(NO_ACCOUNT_ID);
   const host = (process.env.CLOUDFLARE_API_URL ?? "https://api.cloudflare.com").replace(/\/$/, "");
   const r = await fetch(`${host}/client/v4/accounts/${encodeURIComponent(account)}/ai/v1/chat/completions`, {
-    method: "POST", signal: AbortSignal.timeout(120_000), headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-    body: JSON.stringify({ model: cloudflareModel(), max_tokens: 8000 /* a thinking model: room to reason, then answer */, messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
+    method: "POST", signal: AbortSignal.timeout(lim.timeoutMs ?? 120_000), headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+    body: JSON.stringify({ model: cloudflareModel(), max_tokens: lim.maxTokens ?? 8000 /* a thinking model: room to reason, then answer */, messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
   });
-  if (!r.ok) throw new Error(`Cloudflare answered ${r.status}`);
+  if (!r.ok) throw await httpError("cloudflare", "Cloudflare", r);
   const out = await r.json() as { choices?: { message?: { content?: string } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } };
   return { text: out.choices?.[0]?.message?.content ?? "", input: tokens(out.usage?.prompt_tokens), output: tokens(out.usage?.completion_tokens) };
 }
@@ -119,7 +132,7 @@ async function cloudflareStream(system: string, user: string, onDelta: (t: strin
     body: JSON.stringify({ model: cloudflareModel(), max_tokens: 8000, stream: true, stream_options: { include_usage: true },
       messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
   });
-  if (!r.ok) throw new Error(`Cloudflare answered ${r.status}`);
+  if (!r.ok) throw await httpError("cloudflare", "Cloudflare", r);
   type Chunk = { choices?: { delta?: { content?: string }; message?: { content?: string } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } };
   if (!(r.headers.get("content-type") ?? "").includes("event-stream")) {
     const out = await r.json() as Chunk;
@@ -147,21 +160,21 @@ async function cloudflareStream(system: string, user: string, onDelta: (t: strin
   return { text, input, output };
 }
 
-async function openaiText(system: string, user: string, model: string) {
+async function openaiText(system: string, user: string, model: string, lim: Limits = {}) {
   const p = await getProvider("openai");
   const cred = p?.enabled ? await useCredential("openai", { excludeLabel: VERTEX_LABEL }).catch(() => null) : null;
   if (!p || !cred) throw new Error("no OpenAI key in the vault");
   const base = (p.upstream_url ?? "https://api.openai.com").replace(/\/$/, "").replace(/\/v1$/, "");
   const auth = { [p.auth_header]: `${p.auth_prefix}${cred.secret}` };
-  const r = await fetch(`${base}/v1/chat/completions`, { method: "POST", signal: AbortSignal.timeout(90_000),
+  const r = await fetch(`${base}/v1/chat/completions`, { method: "POST", signal: AbortSignal.timeout(lim.timeoutMs ?? 90_000),
     headers: { "content-type": "application/json", ...auth },
-    body: JSON.stringify({ model, response_format: { type: "json_object" }, messages: [{ role: "system", content: system }, { role: "user", content: user }] }) });
-  if (!r.ok) throw new Error(`OpenAI answered ${r.status}`);
+    body: JSON.stringify({ model, ...(lim.maxTokens ? { max_completion_tokens: lim.maxTokens } : { response_format: { type: "json_object" } }), messages: [{ role: "system", content: system }, { role: "user", content: user }] }) });
+  if (!r.ok) throw await httpError("openai", "OpenAI", r);
   const out = await r.json() as { choices?: { message?: { content?: string } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } };
   return { text: out.choices?.[0]?.message?.content ?? "", input: tokens(out.usage?.prompt_tokens), output: tokens(out.usage?.completion_tokens) };
 }
 
-async function anthropicText(system: string, user: string, maxTokens: number): Promise<{ text: string; input: number; output: number }> {
+async function anthropicText(system: string, user: string, maxTokens: number, timeoutMs = 60_000): Promise<{ text: string; input: number; output: number }> {
   const p = await getProvider("anthropic");
   const direct = { "content-type": "application/json", "anthropic-version": "2023-06-01" };
   const onVertex = async (cfg: VertexConfig | undefined, credentialProvider?: string, noKey?: string) => {
@@ -181,9 +194,32 @@ async function anthropicText(system: string, user: string, maxTokens: number): P
   async function anthropicCall(url: string, headers: Record<string, string>, rewrite?: (payload: object) => { url: string; body: string }) {
     const payload = { model: MODEL(), max_tokens: maxTokens, system, messages: [{ role: "user", content: user }] };
     const req = rewrite ? rewrite(payload) : { url, body: JSON.stringify(payload) };
-    const r = await fetch(req.url, { method: "POST", headers, body: req.body, signal: AbortSignal.timeout(60_000) });
-    if (!r.ok) throw new Error(`Anthropic answered ${r.status}`);
+    const r = await fetch(req.url, { method: "POST", headers, body: req.body, signal: AbortSignal.timeout(timeoutMs) });
+    if (!r.ok) throw await httpError("anthropic", "Anthropic", r);
     const out = await r.json() as { content?: { type: string; text?: string }[]; usage?: { input_tokens?: number; output_tokens?: number } };
     return { text: (out.content ?? []).filter((c) => c.type === "text").map((c) => c.text).join(""), input: tokens(out.usage?.input_tokens), output: tokens(out.usage?.output_tokens) };
+  }
+}
+
+/**
+ * One tiny live call to a model provider, exactly the way askModel would make it (the same key, account, Vertex route
+ * and model), for the AI readiness check (mold_v0-356, src/ai-readiness.ts): a few tokens out, a short wait, metered in
+ * gateway_model_usage like every other call (an error counts as one). Throws as the call would: ModelHttpError for an
+ * HTTP answer, a plain Error for a missing key or account ID, a timeout's own error.
+ */
+export async function probeModel(provider: ModelAnswer<string>["provider"], opts: { timeoutMs?: number } = {}): Promise<{ model: string; ms: number; input_tokens: number; output_tokens: number }> {
+  const lim = { maxTokens: provider === "anthropic" ? 4 : 16, timeoutMs: opts.timeoutMs ?? 20_000 };
+  const system = "You are a health check. Reply with the single word OK.", user = "OK?";
+  const model = provider === "cloudflare" ? cloudflareModel() : provider === "anthropic" ? MODEL() : orchestratorBrain().model;
+  const t0 = Date.now();
+  try {
+    const raw = provider === "cloudflare" ? await cloudflareText(system, user, lim)
+      : provider === "anthropic" ? await anthropicText(system, user, lim.maxTokens, lim.timeoutMs)
+      : await openaiText(system, user, model, lim);
+    void meter(provider, model, raw, false);
+    return { model, ms: Date.now() - t0, input_tokens: raw.input, output_tokens: raw.output };
+  } catch (e) {
+    if (e instanceof ModelHttpError) void meter(provider, model, { input: 0, output: 0 }, true);
+    throw e;
   }
 }

@@ -37,6 +37,13 @@
     "server_secret": "APP_WORKER_TOKEN",
     "said": "PLATFORM ACCOUNT:"
   },
+  "ai_readiness": {
+    "$comment": "The AI readiness check (mold_v0-356; its src/ai-readiness.ts, .claude/scripts/lib/ai_check.py): the app's own GET `path` reports, per model provider in the Key vault (Anthropic, Cloudflare Workers AI, OpenAI, Vertex AI), whether its key and what it needs beside it (Cloudflare's Account ID, Vertex's project and region) are there and how a tiny live call went (ok, 401 bad key, 429 rate-limited or out of credit, missing Account ID, timeout), the runs' sandbox provider (key and a reachability read; nothing created), and whether each AI feature on (Ask AI, the workspace agent, the packs' cloud runs, the acceptance judge) has a provider that answers. Never a key in it. Called at the end of every deploy that stands (compose_remote: inside the app's running container, with the worker token the container holds; vercel: from this machine with the api project's `vercel_secret`, pulled and never printed) and by `provision.py <app> --check-ai`; recorded in infrastructure.json ai_readiness. A failure never rolls a deploy back: it is shown prominently and ends the deploy as needs_human when the operator can fix it. mint's `ai` station and a product's `released` stage do not pass while it fails. Applies only while the codebase's src/http.ts serves the path.",
+    "path": "/api/cron/ai-readiness",
+    "vercel_secret": "CRON_SECRET",
+    "server_secret": "APP_WORKER_TOKEN",
+    "said": "AI READINESS:"
+  },
   "compose": {
     "file": "deploy/docker-compose.prod.yml",
     "mint": "deploy/bootstrap.sh",

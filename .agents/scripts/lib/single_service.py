@@ -112,6 +112,7 @@ import vm_remote as VR   # the host probe, SSH/rsync argv, DNS check, key pair, 
 import clerk_mcp         # Clerk as the sign-in AI clients use on /mcp (mold_v0-116)
 import ledger_key as LK  # keys the factory makes because of the profile: APP_LEDGER_SIGNING_KEY with audit.sign (mold_v0-227)
 import sign_in_check as SIC  # every sign-in's return address against the front door, at the providers (mold_v0-270)
+import ai_check as AIC       # does every AI feature on have a model provider that answers, and a sandbox (mold_v0-356)
 
 SCRIPTS = os.path.dirname(HERE)
 ROOT = os.path.dirname(os.path.dirname(SCRIPTS))
@@ -454,7 +455,7 @@ def compose_facts(cb, man):
             "mint": c.get("mint", ""), "publishers": sorted(n for n, s in P["services"].items() if s["ports"] and not s["profiles"]),
             "healthcheck": bool(re.search(r"(?m)^\s*HEALTHCHECK\s", dtext)),
             "dockerfile_sources": dockerfile_sources(dtext) + [x for x in (K["dockerfile_sources"] if K else []) if x not in dockerfile_sources(dtext)],
-            "excludes": list(c.get("source_excludes") or []), "rls": rls_spec(cb, man), "catalogs": catalogs_spec(cb, man), "platform_account": platform_account_spec(cb, man), "console": K, "aliases": env_aliases(man)}
+            "excludes": list(c.get("source_excludes") or []), "rls": rls_spec(cb, man), "catalogs": catalogs_spec(cb, man), "platform_account": platform_account_spec(cb, man), "ai_readiness": AIC.spec(cb, man), "console": K, "aliases": env_aliases(man)}
 
 def missing_build_inputs(cb, F):
     """Files the image build copies that the snapshot does not have: the build would stop on the server."""
@@ -885,7 +886,11 @@ def plan(S, F, source_dir, bundle_dir="<bundle>", shown=True, release=None):
         {"id": "platform-account", "title": f"the platform account (mold_v0-276): the app's own POST {F['platform_account']['path']}, called inside its running container "
                                             f"with the worker token the container holds, so every platform admin can open the portal (said, never a failed deploy)",
          "argv": ssh(platform_account_cmd(S, F, F["platform_account"])), "timeout": 120},
-    ] if F.get("platform_account") else []) + [
+    ] if F.get("platform_account") else []) + ([
+        {"id": "ai-readiness", "title": f"AI readiness (mold_v0-356): the app's own GET {F['ai_readiness']['path']}, called inside its running container with the "
+                                        f"worker token the container holds: each AI feature on has a model provider that answers, and runs a sandbox (said, never a failed deploy)",
+         "argv": ssh(AIC.server_cmd(S, F, F["ai_readiness"])), "timeout": 180},
+    ] if F.get("ai_readiness") else []) + [
         {"id": "keep", "title": "every release but the serving and the previous one removed", "argv": ssh(g(f"bash {S['factory_dir']}/keep.sh")), "timeout": 300},
         {"id": "back", "title": "ONLY if the health step or the public read fails: back to the release that served before (up.sh --back --drop)",
          "argv": ssh(g(f"bash {S['factory_dir']}/up.sh --back --drop")), "timeout": UP_WAIT_S * 2 + 600},
@@ -1239,11 +1244,15 @@ def deploy(S, F, cb, runner=None, secrets_for=None, resolver=VR.resolve, read_pu
         if F.get("platform_account"):   # every platform admin in the platform account (mold_v0-276): said, never a reason to go back
             r = run("platform-account", check=False); pok, psaid = platform_account_parse((r.stdout or "") + "\n" + (r.stderr or ""), F["platform_account"])
             platform = {"ok": pok, "said": psaid}; say(f"    {psaid}")
+        ai = None
+        if F.get("ai_readiness"):   # mold_v0-356: judged and said by the caller after the deploy is recorded; never a reason to go back
+            r = run("ai-readiness", check=False); st_, body_ = AIC.parse_server((r.stdout or "") + "\n" + (r.stderr or ""), F["ai_readiness"])
+            ai = {"status": st_, "body": body_, "why": "" if st_ else VR.redact(((r.stderr or "") + (r.stdout or "")).strip())[-200:] or "the step said nothing"}
         run("keep", check=False)
         health = {"app": kv.get("APP_STATE", ""), "uid": kv.get("APP_UID", ""), "published": kv.get("PUBLISHED", ""),
                   "public": str(public[0]), "disk_percent": kv.get("DISK_PERCENT", ""), "at": now()}
         if F.get("console"): health.update(console=kv.get("CONSOLE_STATE", ""), console_uid=kv.get("CONSOLE_UID", ""), pages={p: c[0] for p, c in pages.items()})
-        return {"release": release, "facts": facts, "health": health, "rls": rls, "catalogs": catalogs, "platform_account": platform, "ledger_keys": made.get("ledger_keys") or []}
+        return {"release": release, "facts": facts, "health": health, "rls": rls, "catalogs": catalogs, "platform_account": platform, "ai_readiness": ai, "ledger_keys": made.get("ledger_keys") or []}
     finally:
         if own: shutil.rmtree(bundle_dir, ignore_errors=True)
 
@@ -1987,10 +1996,59 @@ def vercel_deploy(app_id, app, infra, adir, P, say=print, root=None, read_page=_
     # deploy, it ends as needs_human with the plain ask.
     try: si = SIGN_IN(app_id, app, infra, P, cb, names, {r: True for r in names})
     except Exception as e: si = None; say(f"  sign-in return addresses: not checked ({type(e).__name__})")
+    rc = 0
     if si:
         SIC.record(infra, si); save(ipath, infra)
-        if sign_in_said(app_id, si, say): return 3
-    return 0
+        if sign_in_said(app_id, si, say): rc = 3
+    # AI readiness (mold_v0-356): each AI feature on has a model provider that answers, and runs a sandbox. Recorded and
+    # said prominently; a failure never undoes the deploy, it ends as needs_human when only the operator can fix it.
+    aspec = AIC.spec(cb, man)
+    if aspec:
+        ai = ai_vercel(P, cb, api, api_url, aspec)
+        AIC.record(infra, ai); save(ipath, infra)
+        if AIC.say_result(app_id, ai, say=say, console=front, prominent=True) == 3: rc = 3
+    return rc
+
+def real_ai_http(P, cb, api, api_url, aspec):
+    """(status, body, why) from the app: GET on the api project with its CRON_SECRET (lib/ai_check.py from_vercel). In a
+    rehearsal nobody is asked: FACTORY_AI_CHECK may script the app's answer ({"status", "body"})."""
+    import services
+    if services.REHEARSAL:
+        try: s_ = json.loads(os.environ.get("FACTORY_AI_CHECK") or "null")
+        except ValueError: s_ = None
+        if not isinstance(s_, dict): return 0, "", "not called in a rehearsal"
+        b_ = s_.get("body")
+        return s_.get("status", 0), b_ if isinstance(b_, str) else json.dumps(b_), ""
+    return AIC.from_vercel(P, cb, api, api_url, aspec)
+AI_HTTP = real_ai_http   # what reads it (lib/single_service_selftest.py puts a stand-in here)
+
+def ai_vercel(P, cb, api, api_url, aspec):
+    """The AI readiness reading of a Vercel app, judged (lib/ai_check.py)."""
+    return AIC.judge(*AI_HTTP(P, cb, api, api_url, aspec))
+
+def check_ai(app_id, app, infra, adir, P, say=print, root=None, runner=None):
+    """`provision.py <app> --check-ai`: the reading alone, recorded in infrastructure.json ai_readiness. Reads only (the
+    app's own probes spend a few metered tokens). Exit 0 ready, 3 the operator is needed, 1 it could not tell."""
+    man = manifest(app["mold_id"], root); cb = codebase(app["mold_id"], root)
+    aspec = AIC.spec(cb, man)
+    if not aspec: say(f"{app_id}: its mold's codebase has no AI readiness check (mold_v0-356)."); return 1
+    t = infra.get("target")
+    if not infra.get("deployed_at"): say(f"{app_id}: not deployed yet, so there is nothing to check."); return 1
+    if t == "vercel":
+        v = infra.get("vercel") or {}; api_url = v.get("api_url") or ""
+        names = vercel_projects(vercel_project(infra))
+        if not api_url: say(f"{app_id}: no API address recorded yet; deploy first."); return 1
+        res = ai_vercel(P, cb, names["api"], api_url, aspec); console = v.get("production_url") or ""
+    else:
+        S = settings(app_id, app, infra, root); F = compose_facts(cb, man)
+        _ready_to_contact(S, app_id)
+        r = (runner or VR.real_runner)({"id": "ai-readiness", "argv": VR.ssh_argv(S, AIC.server_cmd(S, F, aspec)), "timeout": 180}, None)
+        st_, body_ = AIC.parse_server((r.stdout or "") + "\n" + (r.stderr or ""), aspec)
+        res = AIC.judge(st_, body_, "" if st_ else ("could not reach the server: " + VR.redact((r.stderr or "no answer").strip())[-200:]))
+        console = address(infra)
+    AIC.record(infra, res)
+    if adir: save(os.path.join(adir, "infrastructure.json"), infra)
+    return AIC.say_result(app_id, res, say=say, console=console)
 
 def clerk_reading(app_id, app, man, cb, names, exists, P, root=None, read_json=None, api_held=None):
     """The /mcp sign-in reading for a Vercel app (mold_v0-116; lib/clerk_mcp.py judge), from the two projects' values
@@ -2374,6 +2432,7 @@ def main_for(app_id, a, app, infra, ds, adir, P, say=print, root=None):
                 except Stop as e: revert(adir, app, str(e)); raise
             if "--verify-rls" in a: return verify_rls(app_id, app, infra, adir, P, say=say, root=root)
             if "--sign-in-check" in a: return sign_in_only(app_id, app, infra, adir, P, say=say, root=root)
+            if "--check-ai" in a: return check_ai(app_id, app, infra, adir, P, say=say, root=root)
             for f in ("--rollback", "--smoke", "--verify-db"):
                 if f in a: raise Stop(f"{app_id}: {f} belongs to mold_v1's three-project deploy; this app's --deploy checks both of its projects and rolls both back itself, and its lanes do the rest.")
             return vercel_check(app_id, app, infra, P, say=say, root=root)
@@ -2383,6 +2442,7 @@ def main_for(app_id, a, app, infra, ds, adir, P, say=print, root=None):
         S = settings(app_id, app, infra, root); man = manifest(app["mold_id"], root); cb = codebase(app["mold_id"], root); F = compose_facts(cb, man)
         if "--remote-key" in a: VR.remote_key(S, say=say); return 0
         if "--verify-rls" in a: return verify_rls(app_id, app, infra, adir, P, say=say, root=root)
+        if "--check-ai" in a: return check_ai(app_id, app, infra, adir, P, say=say, root=root)
         for flag, instead in (("--deploy", "--deploy-remote"), ("--rollback", "--rollback-remote"), ("--verify-db", "--deploy-remote"),
                               ("--smoke", "--deploy-remote (its health step)"),
                               ("--workspace-remote", "the app's own admin console or --lane-key")):
@@ -2428,6 +2488,10 @@ def main_for(app_id, a, app, infra, ds, adir, P, say=print, root=None):
         if res.get("platform_account"):
             record_platform_account(adir, res["platform_account"]["ok"], res["platform_account"]["said"], f"by provision.py --deploy-remote, inside the app's container of release {res['release']}")
         say(f"{app_id}: deployed release {res['release']} to {S['url']}; health {S['health_path']} answered 200 ok. Next: python3 .claude/scripts/lanes.py {app_id}")
+        if res.get("ai_readiness"):   # mold_v0-356: recorded and said prominently; never undoes the deploy
+            ai = AIC.judge(res["ai_readiness"]["status"], res["ai_readiness"]["body"], res["ai_readiness"].get("why") or "")
+            AIC.record(infra, ai); save(os.path.join(adir, "infrastructure.json"), infra)
+            return 3 if AIC.say_result(app_id, ai, say=say, console=S["url"], prominent=True) == 3 else 0
         return 0
     except Stop as e:
         say(str(e)); return 1
@@ -2475,6 +2539,16 @@ def station(name, app_id, a, i, root=None):
                               f"python3 .claude/scripts/provision.py {app_id} --lane-key --yes (see it first with --dry-run); then the lanes run again")
         skipped = [l for l in LANES if (tt.get(l) or {}).get("status") == "skipped"]
         return (DONE, "five lanes ran, none failed" + (f"; skipped, each with its reason in its report: {', '.join(skipped)}" if skipped else ""))
+    if name == "ai":
+        # mold_v0-356: mint is not finished while an AI feature on has no provider that answers (lib/ai_check.py gate).
+        if not AIC.spec(codebase(a.get("mold_id"), root), man): return (NA, "this mold's codebase has no AI readiness check")
+        if not url or not i.get("deployed_at"): return (TODO, "after the first deploy")
+        passed, why = AIC.gate(i)
+        if passed: return (DONE, why)
+        r = i.get("ai_readiness") or {}
+        if not r or "before the last deploy" in why: return (TODO, f"check that every AI feature on has a model provider that answers: python3 .claude/scripts/provision.py {app_id} --check-ai")
+        if r.get("fixes"): return (OPERATOR, AIC.ask(app_id, {"fixes": r["fixes"]}, url).replace("\n", " "))
+        return (FAILED, f"{why} (run it again: python3 .claude/scripts/provision.py {app_id} --check-ai)")
     if name == "address":
         if t == "compose_remote":
             cr = i.get("compose_remote") or {}

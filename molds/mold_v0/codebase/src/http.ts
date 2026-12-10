@@ -221,6 +221,16 @@ export function createApp() {
     try { res.json({ ok: true, ...(await (await import("./platform-account.js")).syncPlatformAccount("factory")) }); }
     catch (err) { console.error("platform account:", (err as Error).message); res.status(500).json({ ok: false, error: (err as Error).message.slice(0, 300) }); }
   });
+  // AI readiness (mold_v0-356, src/ai-readiness.ts): does each AI feature on have a model provider that answers now, and
+  // can runs get a sandbox? The factory reads it after every deploy and before a launch (.claude/scripts/lib/ai_check.py:
+  // CRON_SECRET on Vercel, APP_WORKER_TOKEN from inside a server's container). Never a key; at most 5 minutes old, a
+  // refresh at most once a minute.
+  app.get("/api/cron/ai-readiness", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (!cronSecretOk(req.headers.authorization) && !isWorkerToken(bearer(req.headers.authorization))) return void res.status(401).json({ error: "unauthorized" });
+    try { res.json(await (await import("./ai-readiness.js")).aiReadiness({ refresh: req.query.refresh === "1" })); }
+    catch (err) { console.error("ai readiness:", (err as Error).message); res.status(500).json({ ok: false, error: "the AI readiness check could not run" }); }
+  });
   app.get("/api/cron/autoscale", async (req, res) => {
     // CRON_SECRET only (Vercel sends it): no fallback to an admin credential.
     if (!cronSecretOk(req.headers.authorization)) return void res.status(401).json({ error: "unauthorized" });

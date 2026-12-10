@@ -1041,6 +1041,22 @@
         "how": { "type": "string" }
       }
     },
+    "ai_readiness": {
+      "type": "object",
+      "description": "The last AI readiness check (mold_v0-356; molds/mold_v0/mold.json ai_readiness, lib/ai_check.py record): when, its result (ready, not_ready, not_built, error), ok, the deploy it judged (deployed_at), its one-line verdict, each AI feature, model provider and the runs' sandbox in plain words, what only the operator can fix (fixes) and what they cannot (errors). Outcomes and words only: never a key, a hint or an account id. Written after every deploy that stands and by provision.py <app> --check-ai; mint's ai station and a product's released stage read it.",
+      "properties": {
+        "at": { "type": "string" },
+        "result": { "type": "string", "enum": ["ready", "not_ready", "not_built", "error"] },
+        "ok": { "type": "boolean" },
+        "deployed_at": { "type": ["string", "null"] },
+        "said": { "type": ["string", "null"] },
+        "features": { "type": "array", "items": { "type": "object" } },
+        "providers": { "type": "array", "items": { "type": "object" } },
+        "sandbox": { "type": ["object", "null"] },
+        "fixes": { "type": "array", "items": { "type": "object" } },
+        "errors": { "type": "array", "items": { "type": "string" } }
+      }
+    },
     "configured_at": {
       "type": "string",
       "format": "date-time",
