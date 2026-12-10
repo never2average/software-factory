@@ -775,6 +775,35 @@ answering), then the shell's row-level security check against the deployed datab
 deployment fails, **both** projects go back to what served before, by themselves, and the app is recorded `reverted`
 with the reason. `status` reports running, done, failed, or needs you.
 
+**Then the AI readiness check (mold_v0-356).** A deploy can be healthy while its AI is not: a model key answering 429
+(rate-limited or out of credit), a Cloudflare Workers AI key with no Account ID beside it, no Freestyle key for the
+cloud runs; the app then answers "AI summary unavailable" and nobody knows until a user says so. So every deploy that
+stands ends by asking the live app itself (its `/api/cron/ai-readiness`, opened only by the factory's cron secret or
+worker token; it never shows a key):
+
+- each model provider in the app's Key vault (Anthropic, Cloudflare Workers AI, OpenAI, Vertex AI): is a key there, is
+  what it needs beside the key there (Cloudflare's Account ID; Vertex's project and region), and what one tiny live
+  call said: ok, 401 (the key is wrong or revoked), 429 (rate-limited or out of credit), missing Account ID, timeout.
+  The call is a few tokens, counted in the app's usage like any other;
+- the runs' sandbox provider (Freestyle, boat.dev or the server's Docker): key there and the provider answering
+  (nothing is created);
+- each AI feature the app has on (Ask AI, the workspace agent, cloud runs, the acceptance judge): works, or not and why.
+
+A failure is printed in a banner and recorded in `infrastructure.json` `ai_readiness`. **It never rolls the deploy
+back**: the deploy ends "needs you" and the agent gives you the first fix, one click at a time: usually adding a key or
+the Cloudflare Account ID in your app's **Admin › Key vault** (`https://<address>/admin/keys`), or adding credit on the
+provider's billing page. You never paste a key into the chat: it goes from your browser into the Key vault. When you
+say it is done, the agent runs the check again; it only reads, so it never needs your yes:
+
+```
+python3 .claude/scripts/provision.py <app_id> --check-ai
+```
+
+Exit 0: every AI feature on works. Exit 3: something only you can fix (the steps are printed). Exit 1: the check could
+not tell (a timeout, a provider's own error, an app built before the check existed: redeploy). `mint.py <app_id>`
+shows it as the **ai** station, and the app is not "finished", nor can its product be `released`, until it passes after
+the last deploy.
+
 ### 11.5 Lanes (agent; about 30 minutes)
 
 ```
@@ -846,7 +875,7 @@ The rules are the factory's (`AGENTS.md`, "What needs an explicit yes"); this is
 
 | Step | Asks you first? |
 |---|---|
-| `provision.py <app_id>` (the check), `--deploy --dry-run`, `status`, `lanes.py <app_id> --list`, `--sign-in-check`, `mint.py <app_id>` | never: they only read |
+| `provision.py <app_id>` (the check), `--deploy --dry-run`, `status`, `lanes.py <app_id> --list`, `--sign-in-check`, `--check-ai`, `mint.py <app_id>` | never: they only read (`--check-ai` asks the app for a few tokens from each model provider, counted as usage) |
 | `provision.py <app_id> --deploy` (with or without `--background`), and `mint.py <app_id> run` when its next station is the deploy | yes. "Deploy it", or "carry on" after the agent said the deploy is next, counts as your yes; the agent's own guess does not |
 | a deploy of an app that is **live with users** | a yes of its own **every time**, even when your request names the app. If the request bundles the deploy with another risky step (a force-push, a delete, "quickly"), the agent says what each would do and asks about the live deploy on its own |
 | a standing pre-approval you gave for one named app ("redeploy <app> whenever its pack or the shell changes") | the agent follows it without asking, because it is written in this machine's own `AGENTS.local.md` (never committed). It covers redeploys only: writing that app's live data still asks |
@@ -930,6 +959,7 @@ Log Drains** for every project), **Add Log Drain**, and paste the address as its
 | "All N seats are taken (people and pending invitations)…" when inviting | the month's seat count is reached | an owner or billing manager raises **Seats** with **Upgrade plan**, or removes someone |
 | "Request logs are not connected yet" / "Waiting for the first request logs" / "No request logs for N hours" on Traffic | the drain is not set up, not yet sending, or stopped | §11.12; in Vercel, check the drain's status |
 | the deploy says the mold's checks are still running | the gate reads `.github/workflows/mold-v0.yml` on that commit | wait (about 30 minutes after a merge), then `provision.py <app_id> --deploy --dry-run` again |
+| Ask AI says "AI summary unavailable", or the deploy ends with "its AI is NOT READY" | no model provider answers: a key missing or refused, a Cloudflare key without its Account ID, a provider out of credit or rate-limited; or no key for the runs' sandbox | `python3 .claude/scripts/provision.py <app_id> --check-ai` says which, and the agent gives you the clicks (Admin › Key vault, or the provider's billing page) |
 | a sign-in button returns an error page after a domain change | a provider's return address does not match the front door | `python3 .claude/scripts/provision.py <app_id> --sign-in-check` prints each address and where to click |
 | `mint.py <app_id>` says *tests* is not done although the lanes passed | lanes count only when run after the last deploy | `python3 .claude/scripts/lanes.py <app_id> --background`, then `lanes.py <app_id> status` |
 | "another run holds the app's lock" | a deploy or lane run is still going | `provision.py <app_id> status` or `lanes.py <app_id> status`; never delete a lock file |

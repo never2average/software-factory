@@ -743,6 +743,29 @@ def run():
             ids8 = [c[0] for c in R8.calls]
             ok(res8["platform_account"]["ok"] is want_ok and want in res8["platform_account"]["said"] and "back" not in ids8 and ids8.index("platform-account") > ids8.index("catalogs"),
                f"compose: {what}: said and returned, never a failed deploy: {res8.get('platform_account')} {ids8}")
+        # --- 7e. AI readiness after a deploy (mold_v0-356): called inside the app's container, judged by the caller -------
+        real_ai = SS.AIC.spec(SS.codebase("mold_v0"), SS.manifest("mold_v0"))
+        ok(real_ai and real_ai["path"] == "/api/cron/ai-readiness" and real_ai["vercel_secret"] == "CRON_SECRET",
+           f"mold_v0 declares the AI readiness check, and its src/http.ts serves it: {real_ai}")
+        ok(SS.AIC.spec(cb, man) is None and F.get("ai_readiness") is None, "a codebase that does not serve it asks for no check (the fixture)")
+        open(os.path.join(cbx, "src", "http.ts"), "a").write('app.get("/api/cron/ai-readiness", h);\n')
+        aspec = SS.AIC.spec(cbx, {"ai_readiness": {"path": "/api/cron/ai-readiness", "vercel_secret": "CRON_SECRET", "server_secret": "APP_WORKER_TOKEN", "said": "AI READINESS:"}})
+        FAI = dict(FPA, ai_readiness=aspec)
+        asteps = {st["id"]: st for st in SS.plan(S, FAI, cb)}; aids = list(asteps); aargv = " ".join(asteps.get("ai-readiness", {}).get("argv") or [])
+        ok("ai-readiness" in aids and aids.index("ai-readiness") > aids.index("platform-account") and aids.index("ai-readiness") < aids.index("keep")
+           and "exec -T" in aargv and "/api/cron/ai-readiness?refresh=1" in aargv and not re.search(r"Bearer [A-Za-z0-9_-]{8,}", aargv)
+           and "ai-readiness" not in [st["id"] for st in SS.plan(S, FPA, cb)],
+           f"the plan asks the app inside its running container, after the platform account, only when the codebase serves it: {aids}")
+        ABODY = json.dumps({"ok": False, "checked_at": "2026-12-10T08:00:00.000Z", "features": [{"id": "ask_ai", "label": "Ask AI", "on": True, "ok": False, "said": "Ask AI: NOT WORKING",
+                            "models": {"rule": "any", "providers": ["cloudflare"]}, "sandbox": False}],
+                            "providers": [{"slug": "cloudflare", "name": "Cloudflare Workers AI", "outcome": "missing_account_id", "said": "Cloudflare Workers AI's key is there but its Account ID is not"}], "sandbox": None})
+        R9 = Runner(dict(R.answers, rls=(0, PASS + "\n"), catalogs=(0, CSAID), **{"platform-account": (0, "PLATFORM ACCOUNT: HTTP 200 " + PBODY + "\n"), "ai-readiness": (0, "AI READINESS: HTTP 200 " + ABODY + "\n")}))
+        res9 = SS.deploy(S, FAI, cb, runner=R9, secrets_for=lambda m: {}, resolver=lambda d: ["203.0.113.7"], read_public=lambda u: ("200", {"ok": True}, ""),
+                         say=lambda s_: None, release="20261020T000009Z", wait=lambda s_: None)
+        ids9 = [c[0] for c in R9.calls]; j9 = SS.AIC.judge(res9["ai_readiness"]["status"], res9["ai_readiness"]["body"])
+        ok(res9["ai_readiness"]["status"] == 200 and "back" not in ids9 and j9["result"] == "not_ready" and SS.AIC.exit_code(j9) == 3
+           and j9["fixes"][0]["outcome"] == "missing_account_id",
+           f"compose: a failing AI check is returned for the caller to say and record, never a failed deploy: {ids9} {j9.get('fixes')}")
         adp = os.path.join(t, "pa-app"); os.makedirs(adp); json.dump({"target": "vercel"}, open(os.path.join(adp, "infrastructure.json"), "w"))
         SS.record_platform_account(adp, True, "the platform account Shop (platform) (platform) is there; 2 platform staff in it", "by provision.py --deploy")
         pa = json.load(open(os.path.join(adp, "infrastructure.json")))["platform_account"]
@@ -1239,6 +1262,48 @@ def run():
                 rc = SS.vercel_check("zz_shop", koff, cp(vi), clerk_fp(), say=said.append, root=t, read_json=reg_on)
                 ok(rc == 0 and not AR.NOTES["needs"] and any("1 pass, 0 fail" in l for l in said), f"check: every sign-in passing: ready: {said[-2:]}")
             finally: SS.SIGN_IN = keep_si
+            # mold_v0-356: AI readiness at the end of a deploy that stands: said prominently, recorded, exit 3; never a rollback
+            mjp = os.path.join(t, "molds", "mold_vx", "mold.json"); man_keep = open(mjp).read()
+            hts = os.path.join(t, "molds", "mold_vx", "codebase", "src", "http.ts"); hts_keep = open(hts).read() if os.path.exists(hts) else None
+            keep_ai = SS.AI_HTTP
+            try:
+                m_ = json.loads(man_keep); m_["ai_readiness"] = {"path": "/api/cron/ai-readiness", "vercel_secret": "CRON_SECRET", "said": "AI READINESS:"}
+                json.dump(m_, open(mjp, "w")); os.makedirs(os.path.dirname(hts), exist_ok=True); open(hts, "a").write('app.get("/api/cron/ai-readiness", h);\n')
+                feat_ = lambda ok_: {"id": "ask_ai", "label": "Ask AI", "on": True, "ok": ok_, "said": "Ask AI: works" if ok_ else "Ask AI: NOT WORKING: Anthropic answered 429",
+                                     "models": {"rule": "any", "providers": ["anthropic"]}, "sandbox": False}
+                prov_ = lambda o, said_: {"slug": "anthropic", "name": "Anthropic", "outcome": o, "status": 429 if o != "ok" else None, "said": said_}
+                NOT_READY = {"ok": False, "checked_at": "2026-12-10T08:00:00.000Z", "features": [feat_(False)], "providers": [prov_("rate_limited", "Anthropic answered 429: rate-limited or out of credit")], "sandbox": None}
+                READY = {"ok": True, "checked_at": "2026-12-10T09:00:00.000Z", "features": [feat_(True)], "providers": [prov_("ok", "Anthropic answered (300 ms)")], "sandbox": None}
+                seen_ai = []
+                SS.AI_HTTP = lambda P_, cb_, api_, url_, sp_: (seen_ai.append((api_, sp_["path"])), (200, json.dumps(NOT_READY), ""))[1]
+                AR.reset(); said = []; err = ""
+                try: rc = SS.vercel_deploy("zz_shop", dict(koff), cp(vi), vdir, clerk_fp(), say=said.append, root=t, read_page=pages({}), build_run=cbrun, read_json=reg_on)
+                except SS.Stop as e: err = str(e)
+                rec_ = json.load(open(os.path.join(vdir, "infrastructure.json"))); txt = "\n".join(said)
+                ok(not err and rc == 3 and rec_.get("deployed_at") and rec_["ai_readiness"]["ok"] is False and rec_["ai_readiness"]["deployed_at"] == rec_["deployed_at"]
+                   and seen_ai == [("zz-shop-api", "/api/cron/ai-readiness")] and "AI is NOT READY" in txt and "Nothing was rolled back" in txt
+                   and "console.anthropic.com/settings/billing" in txt and [n_["name"] for n_ in AR.NOTES["needs"]] == ["AI readiness: Anthropic (rate_limited)"],
+                   f"deploy: done and recorded, the failing AI check said prominently and asked for (exit 3), never a rollback: {err[:200]} {said[-4:]} {AR.NOTES['needs']}")
+                st_ = SS.station("ai", "zz_shop", dict(koff, status="stamped"), rec_, t)
+                ok(st_ and st_[0] == SS.OPERATOR and "Anthropic" in st_[1], f"mint's ai station: needs the operator: {st_}")
+                SS.AI_HTTP = lambda *a_: (200, json.dumps(READY), "")
+                AR.reset(); said = []
+                rc = SS.check_ai("zz_shop", dict(koff), rec_, vdir, clerk_fp(), say=said.append, root=t)
+                rec2 = json.load(open(os.path.join(vdir, "infrastructure.json")))
+                ok(rc == 0 and not AR.NOTES["needs"] and rec2["ai_readiness"]["ok"] is True and any("AI readiness: READY" in l for l in said),
+                   f"--check-ai after the fix: ready, recorded: {said[:3]}")
+                st_ = SS.station("ai", "zz_shop", dict(koff, status="stamped"), rec2, t)
+                ok(st_ and st_[0] == SS.DONE, f"mint's ai station: done: {st_}")
+                st_ = SS.station("ai", "zz_shop", dict(koff, status="stamped"), dict(rec2, deployed_at="2999-01-01T00:00:00+00:00"), t)
+                ok(st_ and st_[0] == SS.TODO and "--check-ai" in st_[1], f"a check older than the last deploy: the station runs it again: {st_}")
+                SS.AI_HTTP = lambda *a_: (404, '{"error":"Not found"}', "")
+                AR.reset(); said = []
+                rc = SS.check_ai("zz_shop", dict(koff), rec2, vdir, clerk_fp(), say=said.append, root=t)
+                ok(rc == 1 and not AR.NOTES["needs"] and any("older than mold_v0-356" in l for l in said), f"--check-ai on an older build: exit 1, redeploy: {said[-2:]}")
+            finally:
+                SS.AI_HTTP = keep_ai; open(mjp, "w").write(man_keep)
+                if hts_keep is None: os.remove(hts)
+                else: open(hts, "w").write(hts_keep)
             # the deploy: the console's key copied onto the API before its first deploy; a proxy address kept; the end says Clerk's setting
             AR.reset(); fpc = clerk_fp(); said = []; err = ""
             try: SS.vercel_deploy("zz_shop", dict(koff), cp(vi), vdir, fpc, say=said.append, root=t, read_page=pages({}), build_run=cbrun, read_json=reg_off)

@@ -22,6 +22,16 @@
                                                            only; recorded as sign_in_redirects. Also said by the check and
                                                            after every deploy (exit 3 when one fails; never blocks a deploy)
                                                            and by domain.py switch (lib/sign_in_check.py, mold_v0-270)
+  provision.py <app_id> --check-ai [--json]               AI readiness (mold_v0-356; a mold_v0 app): does every AI feature on
+                                                           (Ask AI, the workspace agent, cloud runs, the judge) have a model
+                                                           provider that answers now, and runs a sandbox? Asks the live app
+                                                           (its /api/cron/ai-readiness, the cron secret or worker token; never
+                                                           a key shown). Read-only, safe without asking. Exit 0 ready, 3 the
+                                                           operator must add a key / Account ID in Admin › Key vault or credit
+                                                           at the provider (`needs`, click by click), 1 it could not tell.
+                                                           Also run at the end of every deploy that stands (said prominently,
+                                                           never a rollback); recorded as ai_readiness; mint's ai station and
+                                                           a product's released stage wait for it (lib/ai_check.py)
   provision.py <app_id> --google-hub <other_app>|off [--dry-run]   let <other_app>, whose Google sign-in works, do the
                                                            Google part for this app (the mold's sign-in hub). State only:
                                                            it takes effect at each app's next deploy and deploys nothing
@@ -190,6 +200,7 @@ import vercel_addr          # which addresses are this app's own on Vercel: read
 import google_signin        # does "Continue with Google" work at the app's address; the sign-in hub's settings (mold_v1-242)
 import org_one              # org #1 (DEFAULT_ORG_ID / DEFAULT_ORG_DOMAIN) for a mold that reads it from the environment
 import single_service       # a mold that ships as one service with its own compose stack (mold_v0-028)
+from ai_check import NEED as AI_NEED   # the AI readiness check's `needs` entries (lib/ai_check.py, mold_v0-356)
 ST = os.path.join(ROOT, "state")
 NOW = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 def load(p): return json.load(open(p))
@@ -3951,10 +3962,15 @@ def _main(a):
         real = ("--deploy-remote" in head or "--deploy" in head) and not dry and "--operator" not in head
         if real and single_service.applies(app): deploy_gate.require(app_id, app, infra, adir, a, save=save)   # only deploy what passed CI
         rc = single_service.main_for(app_id, a, app, infra, ds, adir, sys.modules[__name__])
-        # A deploy that stands while a sign-in needs the operator (mold_v0-270) ends as needs_human (3): still a deploy.
-        stood = rc == 0 or (rc == 3 and AR.NOTES["needs"] and all(n["name"] == "sign-in return addresses" for n in AR.NOTES["needs"]))
+        # A deploy that stands while a sign-in (mold_v0-270) or its AI (mold_v0-356) needs the operator ends as needs_human
+        # (3): still a deploy.
+        stood = rc == 0 or (rc == 3 and AR.NOTES["needs"] and all(n["name"] == "sign-in return addresses" or n["name"].startswith(AI_NEED) for n in AR.NOTES["needs"]))
         if stood and real: repo_auto(app_id, adir, "a deploy")
         sys.exit(AR.EXIT["needs_human"] if rc and AR.NOTES["needs"] else rc)
+    if "--check-ai" in a:
+        print(f"{app_id}: the AI readiness check is a mold_v0 app's (its /api/cron/ai-readiness, mold_v0-356); {app['mold_id']} has none. "
+              f"Its deploy proves its model with the chat smoke test instead: python3 .claude/scripts/provision.py {app_id} --smoke")
+        sys.exit(0)
     if "--operator" in (a[:a.index("--")] if "--" in a else a):
         # One of the mold's operator:* scripts against the deployed app (lib/operator_run.py, mold_v1-230): a dry run
         # with --dry-run, exit 3 for a yes without --yes; on the server as the web app's user, or here with the pulled
@@ -4303,7 +4319,7 @@ def _action(a):
     a = a[:a.index("--")] if "--" in a else a
     for f, act in (("--operator", "operator"), ("--set-secret", "set-secret"), ("--generate-secret", "generate-secret"), ("--deploy-remote", "deploy"), ("--deploy", "deploy"), ("--rollback-remote", "rollback"), ("--rollback", "rollback"),
                    ("--verify-db", "verify-db"), ("--verify-rls", "verify-rls"), ("--smoke", "smoke"),
-                   ("--google-hub", "google-hub"), ("--google-signin", "google-signin"), ("--sign-in-check", "sign-in-check"), ("--rehearse-migrations", "rehearse-migrations")):
+                   ("--google-hub", "google-hub"), ("--google-signin", "google-signin"), ("--sign-in-check", "sign-in-check"), ("--check-ai", "check-ai"), ("--rehearse-migrations", "rehearse-migrations")):
         if f in a: return act + ("-dry-run" if "--dry-run" in a else "")
     return "status" if a[1:2] == ["status"] else "check"
 

@@ -21,6 +21,8 @@
                                          advances_stage (a gate task for that product's stage)
   factory.py set <task_id> <field> <value>   e.g. set mold_v1-001 status done
   factory.py close <task_id> "<evidence>"    marks done and appends evidence; bumps product stage if advances_stage
+                                         (never to `released` while an app of the product fails its AI readiness check,
+                                         provision.py <app> --check-ai, mold_v0-356)
   factory.py validate                    every state/*.json[l] file and every molds/*/testing/*/lane.json
                                          checks its required fields + enums; and no tracked file holds one of this
                                          machine's private values (leakcheck.py scan, mold_v0-198)
@@ -184,6 +186,9 @@ def _close(a):
                     if nxt == t["advances_stage"] or order.index(nxt) <= order.index(t["advances_stage"]):
                         print(f"stage {nxt} waits on {', '.join(left) or 'a task for it (none filed)'}")
                     break
+                held = ai_hold(p) if nxt == "released" else []
+                if held:
+                    print(f"stage released waits on the AI readiness check: " + "; ".join(held)); break
                 p["stage"] = nxt
             if p["stage"] != start:
                 json.dump(P, open(os.path.join(ST,"products.json"),"w"), indent=2); print(f"{tp} -> {p['stage']}")
@@ -191,10 +196,26 @@ def _close(a):
         for p in P["products"]:    # a task with no product_id: the old mold-wide rule
             if p["mold_id"]==m and order.index(t["advances_stage"]) > order.index(p["stage"]):
                 remaining = [x for x in ts if x.get("advances_stage")==t["advances_stage"] and x["status"]!="done"]
-                if not remaining:
+                held = ai_hold(p) if t["advances_stage"] == "released" else []
+                if held: print(f"stage released waits on the AI readiness check: " + "; ".join(held))
+                elif not remaining:
                     p["stage"]=t["advances_stage"]; json.dump(P, open(os.path.join(ST,"products.json"),"w"), indent=2)
                     print(f"{p['product_id']} -> {p['stage']}")
                 else: print(f"stage {t['advances_stage']} waits on {', '.join(x['task_id'] for x in remaining)}")
+def ai_hold(p):
+    """mold_v0-356: why a product may not be released yet: each deployed app of it (app_ids) whose mold has the AI readiness
+    check and whose last check, after its last deploy, did not pass (lib/ai_check.py gate). [] lets it through."""
+    import ai_check, single_service
+    out = []
+    for app_id in p.get("app_ids") or []:
+        d = os.path.join(ST, "application", app_id)
+        try: app = load(os.path.join(d, "application.json")); infra = load(os.path.join(d, "infrastructure.json"))
+        except (OSError, ValueError): continue
+        if not single_service.applies(app, ROOT) or not infra.get("deployed_at"): continue
+        if not ai_check.spec(single_service.codebase(app["mold_id"], ROOT), single_service.manifest(app["mold_id"], ROOT)): continue
+        passed, why = ai_check.gate(infra)
+        if not passed: out.append(f"{app_id}: {why} (python3 .claude/scripts/provision.py {app_id} --check-ai)")
+    return out
 TYPES = {"string": str, "boolean": bool, "integer": int, "number": (int, float), "array": list, "object": dict}
 def _check(obj, schema, where, root=None):
     """Recursive subset of JSON Schema: type, required, properties, additionalProperties, items, enum, const,
@@ -1350,6 +1371,35 @@ def self_test():
     ok(_rls_claim("x", {"application": app0, "infrastructure": inf0, "datastores": {"postgres": {"provider": "self_hosted", "rls": "off"}}}) == [], "validate: rls off asks for nothing")
     ok(_rls_claim("x", {"application": app0, "infrastructure": {"target": "vercel", "deployed_at": inf0["deployed_at"]}, "datastores": ds(None)}) == [],
        "validate: an app never deployed on the target it has now (a switch) is asked for evidence by its first deploy there, not here")
+    # mold_v0-356: a product is not released while a deployed app of it fails its AI readiness check (lib/ai_check.py gate)
+    with tempfile.TemporaryDirectory() as t:
+        here = os.path.dirname(os.path.abspath(__file__))
+        os.makedirs(os.path.join(t, ".claude")); shutil.copytree(here, os.path.join(t, ".claude", "scripts"), ignore=shutil.ignore_patterns("__pycache__", "fixtures"))
+        os.makedirs(os.path.join(t, "state", "tasks")); os.makedirs(os.path.join(t, "state", "application", "a1"))
+        os.makedirs(os.path.join(t, "molds", "mv", "codebase", "src"))
+        json.dump({"mold_id": "mv", "shape": "single_service", "ai_readiness": {"path": "/api/cron/ai-readiness"}}, open(os.path.join(t, "molds", "mv", "mold.json"), "w"))
+        open(os.path.join(t, "molds", "mv", "codebase", "src", "http.ts"), "w").write('app.get("/api/cron/ai-readiness", h);\n')
+        json.dump({"molds": [{"mold_id": "mv", "status": "active"}]}, open(os.path.join(t, "state", "factory.json"), "w"))
+        json.dump({"products": [{"product_id": "q", "mold_id": "mv", "stage": "deployed", "app_ids": ["a1"]}]}, open(os.path.join(t, "state", "products.json"), "w"))
+        json.dump({"app_id": "a1", "mold_id": "mv"}, open(os.path.join(t, "state", "application", "a1", "application.json"), "w"))
+        dep = "2026-12-10T07:00:00+00:00"
+        bad = {"at": "2026-12-10T07:05:00+00:00", "result": "not_ready", "ok": False, "deployed_at": dep, "said": "NOT READY: Ask AI: NOT WORKING"}
+        json.dump({"target": "vercel", "deployed_at": dep, "ai_readiness": bad}, open(os.path.join(t, "state", "application", "a1", "infrastructure.json"), "w"))
+        with open(os.path.join(t, "state", "tasks", "mv.jsonl"), "w") as f:
+            for tid in ("mv-001", "mv-002"):
+                f.write(json.dumps({"task_id": tid, "mold_id": "mv", "title": tid, "status": "todo", "priority": 1, "owner": "x", "type": "build", "depends_on": [],
+                                    "product_id": "q", "advances_stage": "released"}) + "\n")
+        F = os.path.join(t, ".claude", "scripts", "factory.py")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("FACTORY_")}
+        stage = lambda: json.load(open(os.path.join(t, "state", "products.json")))["products"][0]["stage"]
+        subprocess.run([sys.executable, F, "close", "mv-001", "x"], capture_output=True, text=True, env=env)
+        r = subprocess.run([sys.executable, F, "close", "mv-002", "x"], capture_output=True, text=True, env=env)
+        ok(stage() == "deployed" and "stage released waits on the AI readiness check: a1: AI readiness failed" in r.stdout and "--check-ai" in r.stdout,
+           f"close: every released task done, but an app fails its AI readiness check: the product stays deployed, saying why: {r.stdout[-300:]} {r.stderr[-300:]}")
+        json.dump({"target": "vercel", "deployed_at": dep, "ai_readiness": dict(bad, result="ready", ok=True, said="every AI feature on works")},
+                  open(os.path.join(t, "state", "application", "a1", "infrastructure.json"), "w"))
+        r = subprocess.run([sys.executable, F, "close", "mv-002", "x"], capture_output=True, text=True, env=env)
+        ok(stage() == "released" and "q -> released" in r.stdout, f"close: once the check passed after the deploy, the product is released: {r.stdout[-300:]} {r.stderr[-300:]}")
     # mold_v0-244: `selftests` finds every self-test itself, so a new one is run without being listed anywhere
     es = dict(selftest_entries())
     ok(es.get("intake") == ["intake.py", "--self-test"] and es.get("lib/brief_pack_selftest") == ["lib/brief_pack_selftest.py"] and es.get("factory") == ["factory.py", "--self-test"]

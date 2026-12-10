@@ -51,11 +51,14 @@ so `run` can be repeated at any time and picks up where things stand:
              an app on a server of its own, on that server, with the application's surface (the default agent profile,
              per-subagent configs, workflow definitions and scripts) after it (provision.py --workspace-remote)
   tests      the five lanes ran after the last deploy, none failed, signed-in checks measured  <- a code from the operator
+  ai         every AI feature the app has on (Ask AI, the workspace agent, cloud runs, the judge) has a model provider that
+             answers, and runs get a sandbox: the AI readiness check (provision.py <app> --check-ai, mold_v0-356) passed
+             after the last deploy. A mold_v0 app only; mint is not finished while it fails  <- a key or credit, if not
   package    the application's own agent package is published at the app's address (vercel.production_url, or
              vm_remote.production_url for a server of its own)                                <- the operator's npm sign-in
   address    the application's own domain serves it (only if one is named)                  <- one DNS record
 
-A SINGLE-SERVICE MOLD (molds/<mold_id>/mold.json; today mold_v0, mold_v0-028) keeps the same ten stations and order.
+A SINGLE-SERVICE MOLD (molds/<mold_id>/mold.json; today mold_v0, mold_v0-028) keeps the same eleven stations and order.
 workspaces and package are "not needed", each with the reason its mold.json gives; packs and brand read as for any app
 (mold_v0-024: the mold's own pack rules in mold.json and brand rules in branding/rules.json); keys reads provision.py's
 check as for a server of its own; deploy runs `provision.py <app> --deploy-remote` (its own compose stack, target
@@ -155,7 +158,8 @@ def st_packs(app, a, i):
 
 def st_brand(app, a, i):
     b = (a.get("surface") or {}).get("branding") or {}
-    return (DONE, f"{b['product_name']}, {b.get('brand_color', 'default colour')}") if b.get("product_name") else (NA, "the mold's own look (set one with branding.py <app> set --name … --color … --logo …)")
+    av = f", {len(b['avatar_colors'])} avatar colours" if b.get("avatar_colors") else ""     # mold_v0-275
+    return (DONE, f"{b['product_name']}, {b.get('brand_color', 'default colour')}{av}") if b.get("product_name") else (NA, "the mold's own look (set one with branding.py <app> set --name … --color … --logo …)")
 
 MISSING_KEYS = {}   # app -> the key names st_keys found missing (for --json's needs)
 GENERATED_KEYS = {} # app -> those of them the factory makes (provision.py --generate-secret; mold_v0-227), never typed
@@ -373,6 +377,11 @@ def st_tests(app, a, i):
     if unsigned: return TODO, "a session is on hand: re-run the lanes signed in"
     return DONE, "five lanes, none failed, signed-in checks measured"
 
+def st_ai(app, a, i):
+    """A mold_v1 app (no AI readiness endpoint): its deploy's chat smoke test proves the model. A mold_v0 app's reading is
+    lib/single_service.py station("ai")."""
+    return NA, "its mold has no AI readiness check; the deploy's chat smoke test proves its model"
+
 def st_package(app, a, i):
     cli = i.get("agent_cli")
     if not cli: return NA, "no agent package is named (infrastructure.json agent_cli)"
@@ -395,7 +404,7 @@ def st_address(app, a, i):
     return (TODO, f"{d} serves the app: switch the front door to it") if ok else (OPERATOR, f"{d} does not point here yet: its owner creates the one DNS record (domain.py {app} attach {d} prints it)")
 
 STATIONS = [("brief", st_brief), ("state", st_state), ("packs", st_packs), ("brand", st_brand), ("keys", st_keys), ("deploy", st_deploy),
-            ("workspaces", st_workspaces), ("tests", st_tests), ("package", st_package), ("address", st_address)]
+            ("workspaces", st_workspaces), ("tests", st_tests), ("ai", st_ai), ("package", st_package), ("address", st_address)]
 
 def survey(app):
     a, i = docs(app); rows = []; blocked = False
@@ -466,10 +475,11 @@ def do(app, name):
         # Its own compose stack on its own server, or two Vercel projects (the API and the console): no sign-in, no smoke chat (mold_v0-028/029).
         was = (i or {}).get("deployed_at")
         rc = py(os.path.join(S, "provision.py"), app, "--deploy-remote" if i.get("target") == "compose_remote" else "--deploy").returncode
-        # 3 after a deploy that stands, when a sign-in's return address needs the operator (mold_v0-270): the deploy is
-        # done; the deploy station says which sign-in, and provision.py <app> --sign-in-check gives the steps again.
+        # 3 after a deploy that stands, when a sign-in's return address (mold_v0-270) or its AI (mold_v0-356) needs the
+        # operator: the deploy is done; the deploy and ai stations say what, and --sign-in-check / --check-ai give the steps again.
         _, i2 = docs(app)
-        return rc == 0 or (rc == 3 and (i2 or {}).get("deployed_at") != was and ((i2 or {}).get("sign_in_redirects") or {}).get("totals", {}).get("fail", 0) > 0)
+        return rc == 0 or (rc == 3 and (i2 or {}).get("deployed_at") != was and (((i2 or {}).get("sign_in_redirects") or {}).get("totals", {}).get("fail", 0) > 0
+                                                                               or ((i2 or {}).get("ai_readiness") or {}).get("ok") is False))
     if name == "deploy" and (i or {}).get("target") == "vercel" and st_deploy(app, a, i)[1] == SMOKE_PENDING:
         return py(os.path.join(S, "provision.py"), app, "--smoke").returncode == 0
     if name == "deploy":
@@ -500,6 +510,7 @@ def do(app, name):
         py(os.path.join(S, "lanes.py"), app, env=env)
         repo_auto(app, "a lane run")
         return (docs(app)[0].get("status") != "reverted")
+    if name == "ai": return py(os.path.join(S, "provision.py"), app, "--check-ai").returncode == 0   # read-only (mold_v0-356)
     if name == "package": return py(os.path.join(S, "agent_cli.py"), app, "publish").returncode == 0
     if name == "address": return py(os.path.join(S, "domain.py"), app, "switch").returncode == 0
     return False
@@ -710,6 +721,8 @@ def finish_new(app, brief_text):
         c = re.search(r"^\s*(?:brand )?colou?r:\s*(#[0-9a-fA-F]{6})", brief_text, re.I | re.M); l = re.search(r"^\s*logo:\s*(\S+)", brief_text, re.I | re.M)
         if c: args += ["--color", c.group(1)]
         if l and os.path.exists(os.path.join(ROOT, l.group(1))): args += ["--logo", l.group(1)]
+        av = re.search(r"^\s*avatar colou?rs?:\s*([^\n]+?)\s*$", brief_text, re.I | re.M)     # mold_v0-275
+        if av: args += ["--avatar-colors", ",".join(x for x in re.split(r"[,\s]+", av.group(1)) if x)]
         py(os.path.join(S, "branding.py"), app, "set", *args, capture_output=True)
     a, i = docs(app)
     if not i.get("agent_cli") and d.get("agent_cli_scope") and (i.get("vercel") or {}).get("project"):
@@ -720,7 +733,7 @@ def self_test():
     workspace_self_test()          # first: the checks below leave `survey` and `show` replaced
     SINGLE_N[0] = single_self_test()   # also before them (mold_v0-028): it reads the real survey
     assert clean("\x1b[32mok\x1b[0m") == "ok"
-    assert [n for n, _ in STATIONS] == ["brief", "state", "packs", "brand", "keys", "deploy", "workspaces", "tests", "package", "address"]
+    assert [n for n, _ in STATIONS] == ["brief", "state", "packs", "brand", "keys", "deploy", "workspaces", "tests", "ai", "package", "address"]
     assert re.findall(r"--set-secret (\S+)", "  python3 x.py app --set-secret EXA_API_KEY\n  … --set-secret RESEND_API_KEY") == ["EXA_API_KEY", "RESEND_API_KEY"]
     # where an application lives, per target: what the package, report and handoff stations and the sign-in code read
     vr = {"target": "vm_remote", "deployed_at": "2026-10-04T00:00:00+00:00", "vm_remote": {"domain": "app.example.com", "production_url": "https://app.example.com"},
@@ -859,7 +872,7 @@ def self_test():
 SINGLE_N = [0]
 
 def single_self_test():
-    """mold_v0-028: the ten stations read a single-service app through lib/single_service.py; its not-needed stations say
+    """mold_v0-028: the eleven stations read a single-service app through lib/single_service.py; its not-needed stations say
     why; the deploy station needs no sign-in; mold_v1's emailed sign-in, reuse-keys and finish_new leave it alone; `new`
     lets the brief name the mold."""
     import shutil
@@ -881,6 +894,7 @@ def single_self_test():
         ok("no pack of its own" in rows["packs"][1] and "the mold's own look" in rows["brand"][1], "packs and brand: mint's own readings, since mold_v0 has pack and brand rules (mold_v0-024)")
         ok(rows["deploy"] == (TODO, "first deploy to its own server"), f"the deploy is next and needs only a yes: {rows['deploy']}")
         ok(rows["tests"][0] == "later" and rows["address"][0] == NA, "tests wait for the deploy; the address comes with it")
+        ok(rows["ai"][0] == "later", f"the AI readiness check waits for the deploy (mold_v0-356): {rows['ai']}")
         r = survey_result("zz", survey("zz"))
         ok(r["status"] == "done" and r["next"].startswith("Ask the operator for a plain yes"), "--json: the deploy asks for a plain yes, not a sign-in")
         ok(needs_for("zz", "tests", "why")[0]["kind"] == "approval", "the tests station's need is a yes (the lane-check organisation), not a sign-in code")
@@ -889,6 +903,9 @@ def single_self_test():
         ok(do("zz", "deploy") and ran[-1][1:] == ("zz", "--deploy-remote"), f"the deploy station runs provision.py --deploy-remote: {ran[-1:]}")
         i["target"] = "vercel"; ran.clear(); do("zz", "deploy")
         ok(ran[-1][1:] == ("zz", "--deploy"), "  ...and --deploy on Vercel")
+        ran.clear(); do("zz", "ai")
+        ok(ran[-1][1:] == ("zz", "--check-ai"), f"the ai station runs provision.py --check-ai (read-only): {ran[-1:]}")
+        ok(st_ai("zz", {"mold_id": "mold_v1"}, {})[0] == NA, "a mold_v1 app: the ai station is not needed (its smoke test proves the model)")
         for fn, args in ((code_request, ("zz", "o@example.org")), (code, ("zz", "123456", "o@example.org")), (reuse_keys, ("zz", "other"))):
             try: fn(*args); ok(False, f"{fn.__name__} refuses a single-service app")
             except SystemExit as e: ok("Nothing was sent" in str(e) or "its own" in str(e), f"{fn.__name__} refuses a single-service app: {e}")
@@ -1120,6 +1137,13 @@ def needs_for(app, name, why):
                  f"`python3 .claude/scripts/mint.py {app} code-request <email>` (only after you say so); a six-digit code arrives "
                  f"by email within a minute and lasts ten minutes. Paste just the six digits here; the session it buys is kept in "
                  f"a private file, never shown. " + membership.sign_in_note(app, lambda x, e: membership.check(x, e, look), operator_email())}]
+    if name == "ai":
+        # mold_v0-356: what only the operator can fix (a key or Account ID in Admin › Key vault, credit at the provider), the
+        # first one click by click; never a value in chat (lib/ai_check.py ask).
+        import ai_check
+        _, i_ = docs(app); r = (i_ or {}).get("ai_readiness") or {}
+        how = ai_check.ask(app, {"fixes": r.get("fixes") or []}, single_service.address(i_ or {})) or why
+        return [{"kind": "approval", "name": "AI readiness: " + ", ".join(f"{f.get('name')} ({f.get('outcome')})" for f in r.get("fixes") or []) or "AI readiness", "how": how}]
     if name == "package":
         return [{"kind": "login", "name": "npm sign-in", "how": "The operator runs `npm login` once in a separate terminal on this machine; it prints a link to open and confirm."}]
     if name == "address":

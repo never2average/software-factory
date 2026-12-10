@@ -15,6 +15,7 @@ python3 .claude/scripts/provision.py <app_id> --rollback          # every projec
 python3 .claude/scripts/provision.py <app_id> --smoke             # the post-deploy chat check alone, against what serves now (Vercel or its own server); then the Google sign-in check
 python3 .claude/scripts/provision.py <app_id> --google-signin     # does "Continue with Google" work there: directly, through a hub, or NOT (with the steps); reads only
 python3 .claude/scripts/provision.py <app_id> --sign-in-check     # mold_v0: every sign-in's return address (Clerk, Google, the GitHub App, connections, AI clients) at its provider: pass / fail / unknown, the exact address, where to click; reads only
+python3 .claude/scripts/provision.py <app_id> --check-ai          # mold_v0: AI readiness: each AI feature on has a model provider that answers now (key, Account ID, a tiny live call) and runs get a sandbox; reads only, safe without asking; exit 0 ready, 3 the operator adds a key / Account ID / credit (needs, click by click), 1 it could not tell
 python3 .claude/scripts/provision.py <app_id> --google-hub <other_app>|off [--dry-run]   # let an app whose Google sign-in works do the Google part for this one; state only, deploys nothing
 python3 .claude/scripts/provision.py <app_id> --operator <script> --dry-run -- <args>   # one of the mold's operator:* scripts: the exact command, nothing run
 python3 .claude/scripts/lib/deploy_gate.py <mold_id>              # did the mold source's CI pass for the pinned commit? read-only
@@ -194,6 +195,18 @@ new, and where each is registered (`switch --dry-run` prints only that): give th
 After the switch it asks each provider about the new addresses (lib/sign_in_check.py, mold_v0-270); one still missing
 ends the run as needs_human (exit 3) with the plain ask. The same reading is printed by the check and after every
 deploy (exit 3 when one fails; the deploy stands), and `provision.py <app_id> --sign-in-check` gives the steps again.
+After every deploy of a mold_v0 app that stands, the deploy also runs **the AI readiness check** (mold_v0-356,
+lib/ai_check.py): the app's own `GET /api/cron/ai-readiness` (Vercel: with the api project's `CRON_SECRET`, never
+printed; a server: inside the app's container with its worker token). Per model provider in the app's Key vault
+(Anthropic, Cloudflare Workers AI, OpenAI, Vertex AI) it says whether a key is there, whether what it needs beside the
+key is (Cloudflare's Account ID, Vertex's project and region), and how one tiny live call went: ok, 401 bad key, 429
+rate-limited or out of credit, missing Account ID, timeout. Then the runs' sandbox provider (Freestyle, boat.dev, the
+server's Docker: key and a reachability read, nothing created), and each AI feature on (Ask AI, the workspace agent,
+cloud runs, the acceptance judge): works, or not and why. A failure is printed in a banner and recorded in
+`infrastructure.json` `ai_readiness`; it never rolls the deploy back. When only the operator can fix it the deploy ends
+as needs_human (exit 3) and `needs` gives the first fix click by click (Admin › Key vault, or the provider's billing
+page); never ask for the key in chat. `provision.py <app_id> --check-ai` runs it alone, read-only, any time; mint's `ai`
+station and a product's `released` stage wait for it to pass after the last deploy.
 After every deploy of a mold_v0 app the deploy also ensures **the platform account** (mold_v0-276): it calls the app's
 `POST /api/cron/platform-account` (Vercel: with the api project's `CRON_SECRET`, never printed; a server: inside the
 app's container with its worker token), which makes the account the platform's staff use the portal in and makes every
